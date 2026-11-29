@@ -73,10 +73,14 @@ def our_wars(payload, our_id) -> Optional[Dict[str, dict]]:
     """The live territory wars we are in, {war_id: war}, from the v1 list.
     None when the payload is not the shape we know (so callers change
     nothing), {} when we are genuinely in none."""
-    if not isinstance(payload, dict) or not isinstance(payload.get('territorywars'), dict):
+    tw = payload.get('territorywars') if isinstance(payload, dict) else None
+    # PHP sends an empty map as [] (a real "no wars at all"), so [] is {}.
+    if tw == []:
+        return {}
+    if not isinstance(tw, dict):
         return None
     out = {}
-    for code, w in payload['territorywars'].items():
+    for code, w in tw.items():
         if not isinstance(w, dict):
             continue
         att, dfn = w.get('assaulting_faction'), w.get('defending_faction')
@@ -399,7 +403,11 @@ class TerritoryTracker:
         ch = self.channel()
         if not live:
             self.live_view = []
-            await self._remove_board(ch)
+            # Only once the war is really over (END_STRIKES reads without it,
+            # self.wars emptied by _update_wars). One odd read used to delete
+            # the board and the next tick re-posted and re-pinned it.
+            if not self.wars:
+                await self._remove_board(ch)
             return
         if ch is None:
             return
@@ -501,7 +509,8 @@ class TerritoryTracker:
                 out.append(f"{head}\nWall score {w['score']:,} / {w['required']:,} ({pct}%) `{bar(pct)}`\n"
                            f"{wall_pace(w, now)}\n"
                            f"Ours on the wall: {len(w.get('ours_ids', []))} · theirs: {len(w.get('theirs_ids', []))}\n"
-                           f"Ends <t:{w['ends']}:R> · wall: {terr_link(w['territory'])}")
+                           + (f"Ends <t:{w['ends']}:R>" if w.get('ends') else 'End time unknown')
+                           + f" · wall: {terr_link(w['territory'])}")
             return '\n\n'.join(out)
         if self.own is None:
             held = ''

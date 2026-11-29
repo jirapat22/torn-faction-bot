@@ -488,6 +488,12 @@ def test_torn_api_pauses_after_a_block_and_names_the_failed_call():
         asyncio.run(api._make_api_request('faction/1', {}, cache_seconds=0))
         assert api._backoff_seconds == 2 * api.BACKOFF_FIRST_SECONDS
 
+        # A refusal from a call already in flight when the pause began is the
+        # same burst: it must not double again (28/11/2026: 60 -> 120 -> 240s
+        # in one second from three loops).
+        api._note_blocked('error 5')
+        assert api._backoff_seconds == 2 * api.BACKOFF_FIRST_SECONDS
+
         # Success ends it and is recorded for the health page
         api._blocked_until = 0.0
         status['code'] = 200
@@ -12092,12 +12098,27 @@ def test_territory_tracker_alerts_once_and_ends_after_two_reads():
         state['live'] = {'territorywars': {}}
         asyncio.run(t.tick(now=460))
         assert '9' in t.wars                       # one read without it is not enough
+        # ...and the board stays up too (it used to be deleted on that one
+        # read, then re-posted and re-pinned on the next tick).
+        assert 'DELETE' not in posts and t.board_message_id, posts
         asyncio.run(t.tick(now=580))
         assert '9' not in t.wars and not t.pending, (t.wars, t.pending)
         assert any('Territory war over: ABC' in p for p in posts) and 'DELETE' in posts, posts
         assert 'No territory war on right now' in t.status_text()
     finally:
         tw._make_api_request, tw.fetch_any_faction_data, tw.fetch_faction_members, tw.fetch_ffscouter_stats = old
+
+
+def test_oc_day_counts_say_1_day():
+    """The OC warning said "1 days without OC" (29/11/2026 post). Every day
+    count there goes through plural() now."""
+    import inspect
+    import features.inactivity as ina
+    src = inspect.getsource(ina)
+    assert 'days"]:.0f} days' not in src and "days\"]:.0f} days since" not in src
+    assert '{plural(round(data["days"]), "day")} without OC' in src
+    from utils.helpers import plural
+    assert plural(round(1.2), 'day') == '1 day' and plural(round(3.0), 'day') == '3 days'
 
 
 def test_territory_chat_and_channel():
@@ -12107,6 +12128,14 @@ def test_territory_chat_and_channel():
     from features.ask_channels import channel_topic, route
     assert is_tw_now('tw status') and is_tw_now("how's the territory war going?") and is_tw_now('are we in a territory war')
     assert not is_tw_now('how do territory wars work?') and not is_tw_now('what is a racket')
+    # Live wording beats "what is / how many" (audit 30/11/2026).
+    for q in ('what is the wall score', 'how many territories do we hold', 'how is the tw going rn'):
+        assert is_tw_now(q), q
+    for q in ('how does the wall score work', 'what happens if we lose our territory',
+              'what should I do in a territory war'):
+        assert not is_tw_now(q), q
+    from features.territory import our_wars
+    assert our_wars({'territorywars': []}, 1) == {} and our_wars({'error': 5}, 1) is None
     for q in ('how much energy to join the wall?', 'what knocks someone off the wall', 'how long does a territory war last'):
         assert not is_tw_now(q), q
     from features.torn_wiki import load_pages, find_wiki
@@ -12434,6 +12463,7 @@ if __name__ == '__main__':
     test_territory_wars_pure_parts()
     test_territory_tracker_alerts_once_and_ends_after_two_reads()
     test_territory_chat_and_channel()
+    test_oc_day_counts_say_1_day()
     test_chain_top_10_and_public_top_for_members()
     test_chain_event_end_rerun_uses_saved_totals()
     test_tw_status_uses_the_tracker_and_tw_advice_uses_the_checklist()

@@ -1201,9 +1201,9 @@ class InactivityTracker:
 
         if oc_waiting:
             lines = [f'**{d["torn_name"]}** [Lvl {d["torn_level"]}] · '
-                     + (f'never joined one, eligible {d["days"]:.0f} days'
+                     + (f'never joined one, eligible {plural(round(d["days"]), "day")}'
                         if d.get('never_joined')
-                        else f'{d["days"]:.0f} days since their last OC')
+                        else f'{plural(round(d["days"]), "day")} since their last OC')
                      for d in oc_waiting]
             body = (f'Every OC slot is taken, so **{plural(len(oc_waiting), "member")}** '
                     f'{verb(len(oc_waiting), "has", "have")} nothing to join. Please create more crimes.\n'
@@ -1225,9 +1225,9 @@ class InactivityTracker:
                     last_str = 'Never'
                 if data.get('never_joined'):
                     detail = (f'  never joined an OC · eligible for '
-                              f'{data["days"]:.0f} days')
+                              f'{plural(round(data["days"]), "day")}')
                 else:
-                    detail = (f'  {data["days"]:.0f} days without OC · '
+                    detail = (f'  {plural(round(data["days"]), "day")} without OC · '
                               f'Last OC: {last_str}')
                 lines.append(
                     f'**{data["torn_name"]}** [Lvl {data["torn_level"]}] '
@@ -1302,9 +1302,9 @@ class InactivityTracker:
                     last_str = 'Never'
                 if data.get('never_joined'):
                     detail = (f'  never joined an OC · eligible for '
-                              f'{data["days"]:.0f} days')
+                              f'{plural(round(data["days"]), "day")}')
                 else:
-                    detail = (f'  {data["days"]:.0f} days without OC · '
+                    detail = (f'  {plural(round(data["days"]), "day")} without OC · '
                               f'Last OC: {last_str}')
                 lines.append(
                     f'**{data["torn_name"]}** [Lvl {data["torn_level"]}] '

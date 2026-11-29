@@ -68,6 +68,11 @@ last_failure_at = None
 def _note_blocked(reason):
     """Start (or double) the pause after Torn refuses a request."""
     global _blocked_until, _backoff_seconds
+    # Already paused: this refusal is from a call that was in flight when the
+    # pause started (28/11/2026: three loops hit error 5 in the same second
+    # and the pause jumped 60 -> 120 -> 240s at once). One burst, one step.
+    if time.time() < _blocked_until:
+        return
     _backoff_seconds = min(BACKOFF_MAX_SECONDS,
                            _backoff_seconds * 2 if _backoff_seconds else BACKOFF_FIRST_SECONDS)
     _blocked_until = time.time() + _backoff_seconds

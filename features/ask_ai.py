@@ -3098,8 +3098,19 @@ TW_HOW_RX = re.compile(r"\bhow (?:do|does|did|to|can|much|long|many|often|fast)\
                        r"\btips?\b|\bstrateg\w*", re.I)
 
 
+# Live wording wins over how-it-works wording: "what is the wall score?" and
+# "how many territories do we hold?" matched TW_HOW_RX ("what is", "how
+# many") and went to the wiki instead of the live card (audit 30/11/2026).
+TW_LIVE_RX = re.compile(r"\bstatus\b|\b(?:wall )?score\b|\brn\b|\bright now\b|\bcurrent(?:ly)?\b|\bgoing\b|"
+                        r"\bwinning\b|\blosing\b|\b(?:do|did) we (?:hold|have|own)\b|\bwe (?:hold|own)\b|"
+                        r"\bare we (?:in|at|on)\b|\bany (?:territory|tw)\b", re.I)
+
+
 def is_tw_now(question):
-    return bool(TW_NOW_RX.search(question or '') and not TW_HOW_RX.search(question or ''))
+    q = question or ''
+    return bool(TW_NOW_RX.search(q) and (not TW_HOW_RX.search(q) or TW_LIVE_RX.search(q)
+                                         and not re.search(r'\bhow (?:do|does|to)\b|\bexplain\b|\bwhat happens\b|'
+                                                           r'\b(?:tips?|should)\b', q, re.I)))
 
 
 def war_answer(raw):
