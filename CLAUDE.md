@@ -7,7 +7,7 @@ A Discord bot for a Torn.com faction (Ascended Punks), running on Pat's home Mac
 ## Commands
 
 ```bash
-<py> -m pytest -q tests/          # full suite (229 tests), the one to trust
+<py> -m pytest -q tests/          # full suite (231 tests), the one to trust
 <py> -m pytest -q tests/test_imports.py::test_flytrack_logic   # single test
 <py> tests/test_imports.py        # runs test_imports.py ONLY, see note below
 <py> bot.py                       # run locally (needs .env)
@@ -178,6 +178,8 @@ Announcement layout (Pat's picks): bold emoji headings + bullets, blank line bet
 **Channels, war top 10, repeats (Pat, 28/11/2026, after the first full day of members):**
 - Home channel **#🤖-ask-apexpunk** (created 28/11/2026, found by name `HOME_NAME`). ONE rule (`features/ask_channels.py` `route()`, Pat 28/11/2026 after topic channels + a busy limit felt messy): members' jokes and chat (`skips_cooldown`) are answered where asked; everything else: their message is FORWARDED to the home channel and the answer replies to the forward with a ping (falls back to a quoted line), with a self-deleting pointer where they asked (`_post_answer`). Management is never moved. The guide says so, with real channel links (`publish` runs `names_to_links`).
 - Members get the war leaderboard's TOP (`is_war_top` / `FactBook.war_board`, bot-made, no AI): last war, "last N wars" or "all time", results, faction total + average, top 10 by hits made, and "You: #k of n". Negative wording (`WAR_TOP_NEG_RX`: worst, least, bottom, slacking, "not carrying their weight"...) stays management only, so nobody gets named at the bottom.
+- **Chain top 10** (Pat, 29/11/2026): `is_chain_top` / `FactBook.chain_board`, same rules as the war card (no AI, top only, ties share, (L), "You: #k"), from chain_log.json: last 30 days by default, "last chain" = the last one of 100+ hits (solo 10-hit chains run between real ones), "today", "this week", "all time". Members and management.
+- **Public top 10 about others** (Pat, 29/11/2026): a member naming someone else gets `public_top_answer` instead of `OTHERS_REFUSAL` only when the question is about hits/wars/chains/top and that person is on the matching public top 10: their place and count, nothing else ("compare me and X", "how active is X" stay refused).
 - Same question again on cooldown: one `PATIENCE_LINES` reply, then silence (`AskAI.held`); only the first gets the ⏳ (spreadjam sent it 3 times).
 - Audit fixes (28/11/2026): the card counts hits MADE only, so hits taken/outside/hosps/respect/score wording (`WAR_TOP_OTHER_STAT_RX`) and the faction's own rank (`FACTION_RANK_RX`, "what rank are we") never get it; "how do I rank / where do I rank" does (`MY_RANK_RX`, "rank up" stays a game question). Ties share a place (1, 2, 2, 4), leavers carry " (L)" (only with a readable roster). Management gets the same card for war-top questions with nobody named (the AI took 40-124s to copy it). A member's ranking word only refuses when it ranks PEOPLE (`RANKED_PEOPLE_RX`/`_PEOPLE_RX`): "best way to make money" is a game question. The AI's own chat replies (`kind == 'chat'`) stay where asked, a thread under the home channel counts as home, and a failed pointer never posts the answer twice. "who am I" is the member card.
 

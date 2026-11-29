@@ -496,8 +496,18 @@ async def setup_commands(bot, inactivity_tracker, chain_tracker=None, war_tracke
             return
 
         await interaction.response.defer(ephemeral=(action == 'event'))
-        full = (action == 'event_end')
-        totals, ok = await chain_event_manager.tally(event, full=full)
+        # Event end on an event that already ended (audit 28/11/2026): show
+        # the SAVED final totals, no recount. A recount reads Torn's log
+        # again, and a list that changes between two runs of the same
+        # "final" result is how someone gets struck off a different number.
+        # Strikes are safe either way: post_candidate skips anyone already
+        # pending, dismissed or struck for this event id.
+        already_ended = action == 'event_end' and event.get('status') == 'ended'
+        full = (action == 'event_end') and not already_ended
+        if already_ended:
+            totals, ok = dict(event.get('totals') or {}), True
+        else:
+            totals, ok = await chain_event_manager.tally(event, full=full)
         roster = await chain_event_manager.roster_for(event)
 
         if action == 'event':
@@ -535,6 +545,17 @@ async def setup_commands(bot, inactivity_tracker, chain_tracker=None, war_tracke
                 content='⚠️ **Not ending it.** The counts could not '
                         'be verified, so nothing is final and no list is '
                         'offered. Try again in a few minutes.')
+            return
+        if already_ended:
+            ended = event.get('ended_at')
+            when = f' <t:{int(ended)}:R>' if ended else ''
+            await _followup(interaction,
+                embed=embed,
+                content=f'⛓️ **{event["name"]}** already ended{when}. This is the same final '
+                        f'list (saved totals, not recounted). '
+                        + (f'**{len(short)}** below the minimum; anyone already filed is '
+                           f'not filed again.' if short else 'Everyone met the minimum.'),
+                **({'view': ShortfallView(chain_event_manager, event, short)} if short else {}))
             return
         chain_event_manager.finish(event)
         if not short:

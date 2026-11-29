@@ -12124,6 +12124,55 @@ def test_territory_chat_and_channel():
                     ('how does the wall score move', 'How the score moves')):
         assert page in str(find_wiki(q, load_pages())), q
 
+def test_chain_top_10_and_public_top_for_members():
+    """Pat, 29/11/2026 (audit items 2 and 3): members get a chain top 10
+    like the war one, and may ask about someone ALREADY on a public top 10,
+    getting only their place and count."""
+    import asyncio
+    from features.ask_ai import FactBook, is_chain_top, answer_question, OTHERS_REFUSAL
+    for q in ['who is the top chainer?', 'top 10 chain hits this week', 'where do i rank in chains', 'best chainers']:
+        assert is_chain_top(q), q
+    for q in ['how do chains work', 'what is the chain bonus', 'who chained the least', 'top hitters last war']:
+        assert not is_chain_top(q), q
+    fb = FactBook('data', roster={'1': {'name': 'Alphadog'}, '2': {'name': 'Bravoman'}, '3': {'name': 'Charlie9'}})
+    now = fb.now
+    fb.chain_log = {'chains': {
+        '10': {'start': now - 9000, 'end': now - 8000, 'length': 150, 'hits': {'1': [100, 0], '2': [50, 0]}},
+        '11': {'start': now - 500, 'end': now - 400, 'length': 10, 'hits': {'3': [10, 0]}},
+        '9': {'start': now - 90 * 86400, 'end': now - 90 * 86400, 'length': 500, 'hits': {'3': [500, 0]}}}}
+    fb.asker = ('2', 'Bravoman')
+    card = fb.chain_board('who is the top chainer?')
+    assert 'Last 30 days' in card and '1. Alphadog · 100' in card and '#2 of 3' in card and 'Charlie9 · 10' in card, card
+    assert '1. Charlie9 · 510' in fb.chain_board('top chainers all time')
+    last = fb.chain_board('top chainers last chain')       # the last REAL chain, not the solo 10
+    assert '150 hits' in last and 'Alphadog · 100' in last and 'Charlie9' not in last.split('\n', 2)[2], last
+    fb.wars = [{'timestamp': 1, 'result': 'victory', 'enemy_name': 'X', 'our_score': 5, 'enemy_score': 1,
+                'members': {'1': {'name': 'Alphadog', 'attacks': 9}, '3': {'name': 'Charlie9', 'attacks': 4}}}]
+    fb.management = False
+    async def no_ai(*a, **k):
+        raise AssertionError('the AI must not be asked')
+    ask = lambda q: asyncio.run(answer_question(None, q, fb, [], providers=[('x', no_ai)], management=False))
+    assert '**Alphadog** is #1' in ask('how many hits did Alphadog make last war?').text
+    assert '**Alphadog** is #1' in ask('how many chain hits does Alphadog have?').text
+    assert ask('how active is Alphadog?').text == OTHERS_REFUSAL
+    assert ask('who chained the least, Alphadog?').text == OTHERS_REFUSAL
+
+
+def test_chain_event_end_rerun_uses_saved_totals():
+    """Audit item 1: finishing stamps ended_at, and a second Event end
+    reads the saved totals instead of recounting (commands.py)."""
+    import inspect, tempfile
+    from features.chain_events import ChainEventManager
+    import features.commands as c
+    src = inspect.getsource(c)
+    assert "already_ended = action == 'event_end' and event.get('status') == 'ended'" in src
+    assert "totals, ok = dict(event.get('totals') or {}), True" in src
+    m = ChainEventManager.__new__(ChainEventManager)
+    m.save = lambda: None
+    ev = {'name': 'x', 'status': 'running'}
+    m.finish(ev)
+    assert ev['status'] == 'ended' and ev['ended_at'] > 0
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12350,4 +12399,6 @@ if __name__ == '__main__':
     test_territory_wars_pure_parts()
     test_territory_tracker_alerts_once_and_ends_after_two_reads()
     test_territory_chat_and_channel()
+    test_chain_top_10_and_public_top_for_members()
+    test_chain_event_end_rerun_uses_saved_totals()
     print('All smoke tests passed.')

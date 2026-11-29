@@ -987,6 +987,91 @@ class FactBook:
             lines.append(f"🫵 You aren't in {whose} records.")
         return '\n'.join(lines)
 
+    def _chain_window(self, question=''):
+        """(chains picked, label) from the question: "last chain", "today",
+        "this week", "all time", else the last 30 days."""
+        chains = sorted(((self.chain_log or {}).get('chains') or {}).values(), key=lambda c: c.get('end', 0))
+        q = (question or '').lower()
+        if re.search(r'\b(?:last|latest|previous|this|current|recent) chain\b', q):
+            # The faction runs lots of solo 10-hit chains between the real
+            # ones, so "last chain" means the last one of 100+ hits.
+            big = [c for c in chains if c.get('length', 0) >= 100]
+            pick = big[-1:] or chains[-1:]
+            return pick, (f"Last chain ({pick[0].get('length', 0):,} hits, {_date(pick[0].get('end', 0))})"
+                          if pick else 'Last chain')
+        for rx, days, label in ((r'\btoday\b|\b24 ?h(?:ours?)?\b', 1, 'Last 24 hours'),
+                                (r'\b(?:this|last|past) week\b|\b7 days\b', 7, 'Last 7 days'),
+                                (r'\b(?:this|last|past) (?:month|30 days)\b', 30, 'Last 30 days')):
+            if re.search(rx, q):
+                return [c for c in chains if c.get('end', 0) >= self.now - days * DAY], label
+        if re.search(r'\ball[- ]?time\b|\bever\b|\boverall\b|\ball (?:the |our )?chains\b', q):
+            first = chains[0].get('start') if chains else 0
+            return chains, f'All chains on record (since {_date(first)})' if first else 'All chains on record'
+        return [c for c in chains if c.get('end', 0) >= self.now - 30 * DAY], 'Last 30 days'
+
+    def chain_board(self, question=''):
+        """
+        Members' chain top 10 (Pat, 29/11/2026, from the audit: "top
+        chainer" was refused). Same rules as war_board: built here, no AI,
+        only the TOP is named (ties share a place, leavers carry (L)), plus
+        the asker's own place. From the year-long chain log.
+        """
+        if not ((self.chain_log or {}).get('chains')):
+            return None
+        pick, label = self._chain_window(question)
+        self.found_any = True
+        lines = [f'⛓️ **{label}**']
+        if not pick:
+            return '\n'.join(lines + ['No chains in that window.'])
+        totals = {}
+        for c in pick:
+            for tid, (n, _r) in (c.get('hits') or {}).items():
+                totals[tid] = totals.get(tid, 0) + (n or 0)
+        made = sum(totals.values())
+        longest = max(c.get('length', 0) for c in pick)
+        lines.append(f'Faction: **{made:,}** chain hits in {plural(len(pick), "chain")} by '
+                     f'{plural(len(totals), "member")} · longest {longest:,}')
+        if not totals:
+            return '\n'.join(lines)
+        names = {tid: self._name(tid) for tid in totals}
+        ranked = sorted(totals.items(), key=lambda kv: (-kv[1], names[kv[0]].lower()))
+        place, prev = {}, None
+        for i, (tid, n) in enumerate(ranked, 1):
+            if n != prev:
+                pos, prev = i, n
+            place[tid] = pos
+        left = (lambda tid: self.roster is not None and str(tid) not in self.roster)
+        lines.append('🏆 **Top 10 chainers**')
+        for tid, n in ranked[:10]:
+            lines.append(f'{place[tid]}. {names[tid]}{" (L)" if left(tid) else ""} · {n:,}')
+        if any(left(tid) for tid, _ in ranked[:10]):
+            lines.append('(L) = has left the faction')
+        mine = next(((place[tid], n) for tid, n in ranked if self._is_asker(tid)), None)
+        if mine:
+            lines.append(f'🫵 **You:** #{mine[0]} of {len(ranked)} · {mine[1]:,} chain hits')
+        elif self.asker:
+            lines.append('🫵 No chain hits from you in this window.')
+        return '\n'.join(lines)
+
+    def public_top(self, name, question=''):
+        """A line for a member asking about SOMEONE ELSE, only when that
+        person is already named on the public top 10 the question is about
+        (Pat, 29/11/2026). Their place and count, nothing more (activity,
+        OCs, notices and strikes stay private). None when not on it."""
+        tid = next((t for t, n in self._known_names().items() if n.lower() == (name or '').lower()), None)
+        if tid is None:
+            return None
+        card = self.chain_board(question) if is_chain_top(question, any_topic=True) else self.war_board(question)
+        if not card:
+            return None
+        rx = re.compile(r'^(\d+)\. ' + re.escape(self._name(tid)) + r'(?: \(L\))? · ([\d,]+)$', re.M)
+        m = rx.search(card)
+        if not m:
+            return None
+        label = card.split('\n', 1)[0].strip('⛓️📊* ')
+        what = 'chain hits' if is_chain_top(question, any_topic=True) else 'hits'
+        return f'**{self._name(tid)}** is #{m.group(1)} on the public top 10 ({label}): {m.group(2)} {what}.'
+
     def strikes_overview(self):
         self.found_any = True
         active = self._strikes_active()
@@ -2614,6 +2699,42 @@ FACTION_RANK_RX = re.compile(r"\brank\w*\b.{0,25}\b(?:we|us|our faction|the fact
 MY_RANK_RX = re.compile(r"\b(?:where|how) do i (?:rank|stack up|compare)\b(?! up)|\bmy (?:rank|ranking|place|spot)\b", re.I)
 
 
+CHAIN_TOPIC_RX = re.compile(r"\bchain(?:s|ers?|ing)?\b", re.I)
+
+
+def is_chain_top(question, any_topic=False):
+    """A "top chainers / how do I rank in chains" question. any_topic: only
+    "is this about chains rather than wars" (for public_top)."""
+    q = question or ''
+    if not CHAIN_TOPIC_RX.search(q):
+        return False
+    if any_topic:
+        return True
+    if FACTION_RANK_RX.search(q) or re.search(r'\b(?:respect|bonus|rules?|how (?:do|does|to)\b(?! i (?:rank|compare|stack)))', q, re.I):
+        return False
+    top = WAR_TOP_RX.search(q) or re.search(r'\bchainers?\b', q, re.I) and re.search(r'\b(?:top|best|most|who)\b', q, re.I)
+    return bool(top and not WAR_TOP_NEG_RX.search(q))
+
+
+def public_top_answer(question, others, facts):
+    """Lines for named others who are all on the public top 10 the
+    question is about, or None (then the usual refusal)."""
+    q = question or ''
+    if not hasattr(facts, 'public_top') or WAR_TOP_NEG_RX.search(q) or WAR_TOP_OTHER_STAT_RX.search(q):
+        return None
+    # Only a question about what the card shows: hits, wars, chains, the
+    # top 10. "compare me and X" asks about everything, so it stays refused.
+    if not re.search(r"\bwars?\b|\bhits?\b|\bchain\w*|\btop\b|\bleaderboard\b|\bmvps?\b", q, re.I):
+        return None
+    lines = []
+    for who in others:
+        line = facts.public_top(who.split(' [')[0], q)
+        if not line:
+            return None
+        lines.append(line)
+    return '\n'.join(lines) + '\n-# Only what the public top 10 shows. The rest of their records is management only.'
+
+
 def is_war_top(question):
     """A member's "top performers / how do I compare" war question."""
     q = question or ''
@@ -3169,6 +3290,12 @@ async def _answer_question(session, question, facts, history=None, earlier_facts
             if who and (not asker or who.split(' [')[0].lower() != own):
                 others = [who]
         if others:
+            # Someone already named on the public top 10 (Pat, 29/11/2026):
+            # a member may ask for THAT, their place and hit count, because
+            # the card shows it to everyone anyway. Nothing else about them.
+            public = public_top_answer(question, others, facts)
+            if public:
+                return Answer(public, 'bot', '', True, 0)
             return Answer(OTHERS_REFUSAL, 'none', '', True, 0, kind='ask')
         if ALL_MEMBERS_RX.search(question) and not RULES_CUE.search(question) \
                 and not re.search(r'\b(?:need|have|has|got) to\b|\bmust\b|\bshould\b|\bsupposed\b', question, re.I):
@@ -3176,6 +3303,10 @@ async def _answer_question(session, question, facts, history=None, earlier_facts
         if ANNOUNCE_RX.search(question) and re.search(r'\b(?:make|write|post|draft|send|create|do|put up)\b',
                                                      question, re.I):
             return Answer(MEMBER_REFUSAL, 'none', '', True, 0, kind='ask')
+    if is_chain_top(question) and not names_in(question, facts) and hasattr(facts, 'chain_board'):
+        board = facts.chain_board(question)
+        if board:
+            return Answer(board, 'bot', '', True, 0)
     if management and is_war_top(question) and not names_in(question, facts) and hasattr(facts, 'war_board'):
         # Management too: the same question took the AI 40s, then 124s (audit
         # 28/11/2026) to copy what this card already says. The full report

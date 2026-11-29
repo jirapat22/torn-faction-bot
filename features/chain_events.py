@@ -422,6 +422,7 @@ class ChainEventManager:
 
     def finish(self, event):
         event['status'] = 'ended'
+        event['ended_at'] = int(time.time())   # shown when Event end is run again
         self.save()
         logger.info(f'Chain event ended: {event["name"]}')
 

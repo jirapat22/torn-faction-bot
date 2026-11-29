@@ -11,12 +11,12 @@ To improve Torn's performance during high-activity events, players are given a s
 
 Events with an event time slot: Valentine's Day, St Patrick's Day, Easter Egg Hunt, 420 Day, Museum Day, World Blood Donor Day, World Population Day, World Tiger Day, International Beer Day, Tourism Day, CaffeineCon, Trick or Treat, World Diabetes Day, Slash Wednesday, Christmas Town.
 
-Events without an event time slot (same time for everyone): Awareness Awareness Week, Weekend Road Trip, Employee Appreciation Day, Torn Anniversary, Black Friday. Before time slots (patch 20/02/2024), all events began at exactly 12:00 TCT.
+Events without an event time slot (same time for everyone): Awareness Week, Weekend Road Trip, Employee Appreciation Day, Torn Anniversary, Black Friday. Before time slots (patch 20/02/2024), all events began at exactly 12:00 TCT.
 
 ## Event dates
-Dates move a little each year; Torn's own Calendar has this year's exact dates.
+The dates below are the wiki's usual dates; several move a little each year (Black Friday, Slash Wednesday). The bot adds this year's real date from Torn's own calendar.
 
-## Awareness Awareness Week (when, what it does)
+## Awareness Week (when, what it does)
 January 15th to 21st. temporary increase in Torn's citizens' Awareness.
 No time slot: it starts at the same time for everyone (12:00 TCT).
 
@@ -28,9 +28,9 @@ No time slot: it starts at the same time for everyone (12:00 TCT).
 February 13th to 15th. Love Juice reduces attacking and reviving by 15 energy, usable during this event only.
 Event time slot: your start is your slot between 10:00 and 16:00 TCT, and it lasts 48 hours.
 
-## 48 hours), Employee Appreciation Day (when, what it does)
-First Friday of March (runs Thursday to Saturday. three times the work stats from company training and three times the job points.
-Event time slot: your start is your slot between 10:00 and 16:00 TCT, and it lasts 48 hours.
+## Employee Appreciation Day (when, what it does)
+First Friday of March (runs Thursday to Saturday, 48 hours). Three times the work stats from company training and three times the job points.
+No time slot: it starts at the same time for everyone (12:00 TCT).
 
 ## St Patrick's Day (when, what it does)
 March 16th to 18th. double the effects of Alcohol; introduced the Bottle of Green Stout.
@@ -56,8 +56,8 @@ Event time slot: your start is your slot between 10:00 and 16:00 TCT, and it las
 July 28th to 30th. 5x hunting experience.
 Event time slot: your start is your slot between 10:00 and 16:00 TCT, and it lasts 48 hours.
 
-## 48 hours), International Beer Day (when, what it does)
-First Friday of August (runs Thursday to Saturday. 5x nerve from drinking beer (Bottle of Beer and Glass of Beer only).
+## International Beer Day (when, what it does)
+First Friday of August (runs Thursday to Saturday, 48 hours). 5x nerve from drinking beer (Bottle of Beer and Glass of Beer only).
 Event time slot: your start is your slot between 10:00 and 16:00 TCT, and it lasts 48 hours.
 
 ## Elimination (when, what it does)
