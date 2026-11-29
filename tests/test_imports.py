@@ -12173,6 +12173,27 @@ def test_chain_event_end_rerun_uses_saved_totals():
     m.finish(ev)
     assert ev['status'] == 'ended' and ev['ended_at'] > 0
 
+def test_tw_status_uses_the_tracker_and_tw_advice_uses_the_checklist():
+    """Live check 29/11/2026: 'what should I do in a territory war?' got
+    made-up advice; it is now built from the saved checklist. 'tw status'
+    is the tracker's own text, no AI."""
+    import asyncio
+    from types import SimpleNamespace
+    from features.ask_ai import FactBook, answer_question, advice_guide
+    fb = FactBook('data', roster={})
+    assert 'What should I do in a territory war' in advice_guide('what should i do in a territory war?', fb)[0]
+    assert advice_guide('should we chain tonight?', fb) == []
+
+    class Tracker:
+        def status_text(self):
+            return 'No territory war on right now 🏴 We hold no territory right now.'
+    fb.live_tools = SimpleNamespace(live=SimpleNamespace(territory_tracker=Tracker()))
+
+    async def no_ai(*a, **k):
+        raise AssertionError('the AI must not be asked')
+    ans = asyncio.run(answer_question(None, 'tw status', fb, [], providers=[('x', no_ai)], management=True))
+    assert ans.provider == 'bot' and 'No territory war on right now' in ans.text, ans.text
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12401,4 +12422,5 @@ if __name__ == '__main__':
     test_territory_chat_and_channel()
     test_chain_top_10_and_public_top_for_members()
     test_chain_event_end_rerun_uses_saved_totals()
+    test_tw_status_uses_the_tracker_and_tw_advice_uses_the_checklist()
     print('All smoke tests passed.')

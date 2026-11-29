@@ -2266,7 +2266,7 @@ RECORDS_RX = re.compile(r"\b(?:our|ours|we|us|they|them|their|latest|current(?:l
 GAME_TOPIC = re.compile(r"\btorn\b|\btravel\w*|\bfl(?:y|ights?)\b|\bgym\b|\bcrimes?\b|\bitems?\b|\bjobs?\b|"
                         r"\bcompan(?:y|ies)\b|\bstocks?\b|\bdrugs?\b|\beducation\b|\bpropert(?:y|ies)\b|"
                         r"\bcasino\b|\bmissions?\b|\bbazaar\b|\bnerve\b|\benergy\b|\bhappy\b|\bmerits?\b|"
-                        r"\bawards?\b|\bhonou?rs?\b|\bracing\b|\bhunting\b|\bupgrades?\b|\bterritor(?:y|ies)\b|\brackets?\b", re.I)
+                        r"\bawards?\b|\bhonou?rs?\b|\bracing\b|\bhunting\b|\bupgrades?\b|\bterritor(?:y|ies)\b|\brackets?\b|\bwall\b", re.I)
 
 
 def _records_cue(q):
@@ -2299,6 +2299,20 @@ def mechanics_sections(question, facts, rules_ok=False):
         return []
     from features.torn_wiki import find_wiki, load_pages
     return find_wiki(q, load_pages())
+
+
+def advice_guide(question, facts):
+    """Up to 2 saved wiki sections for a Torn-game advice question
+    ("what should I do in a territory war?"), or [] (not a game topic, a
+    member named, or about our records)."""
+    q = question or ''
+    if not GAME_TOPIC.search(q) or _records_cue(q) or names_in(q, facts):
+        return []
+    from features.torn_wiki import find_wiki, load_pages
+    found = find_wiki(q, load_pages()) or []
+    # An advice question wants the page's tips section first, when it has one.
+    tips = [f for f in found if re.search(r'\btips\b|\bchecklist\b', f.split(';', 1)[0], re.I)]
+    return (tips + [f for f in found if f not in tips])[:2]
 
 
 def wiki_quote(question, sections):
@@ -3546,6 +3560,15 @@ async def _answer_question(session, question, facts, history=None, earlier_facts
                      'honest, useful take in 2 to 4 short bullets or sentences, in character, in plain English. '
                      'Use NO numbers at all (no times, levels, stats or percentages): you cannot check them. '
                      'If it is about this person\'s own records, look them up first.'})
+        # A Torn-game advice question with a saved guide (Pat's test,
+        # 29/11/2026: "what should I do in a territory war?" got made-up
+        # "smash their strongholds" bullets while the saved page has a real
+        # member checklist). The take is built from that text.
+        guide = advice_guide(question, facts)
+        if guide:
+            base.append({'role': 'system', 'content': '\n\n'.join(guide) + '\n\nBase your take ONLY on the '
+                         'TORN WIKI text above (it includes player guides): pick the points that answer the '
+                         'question, in your own words. Still no numbers.'})
     if mech:
         base.append({'role': 'system', 'content': 'The next question is about how Torn works. Answer only from '
                      'the TORN WIKI text above, numbers exactly as written, and include the wiki search link. '

@@ -44,7 +44,7 @@ Click a territory on the city map to see its ID (name), sector, size, density, w
 ## How the score moves each second (wall score, pace)
 From MrCarnage's forum guide: each second the score moves by the DIFFERENCE between the two sides on the wall. Hold all 9 slots of a 9-slot wall and it goes up 9 a second. With 5 attackers and 4 defenders it goes up 1 a second. With more defenders than attackers it goes DOWN by the difference, back towards 0. Empty slots score for nobody.
 
-## What to do in a territory war (member checklist)
+## What should I do in a territory war (tips, member checklist, low stats)
 From TornW3B's guide and the forum guides:
 - Check Discord / faction chat first: which territory, assault or defend, real or farm wall, and any hit or clear rules.
 - Join an empty ("Available") slot when told, for 5 energy, from the war area on your faction page.
