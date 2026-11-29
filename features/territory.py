@@ -98,6 +98,29 @@ def percent(score, required):
     return min(100, int(100 * score / required)) if required else 0
 
 
+def wall_pace(w, now):
+    """How the wall is moving right now, as one line, or ''. MrCarnage's
+    forum guide (pasted by Pat 29/11/2026): each second the score moves by
+    (assaulters on the wall - defenders on it), up towards the goal or down
+    towards 0. So from this tick's wall we can say whether, at this pace,
+    the wall breaks before the 72h clock runs out: the thing a defender
+    needs to know. A guess at the current pace, so worded as one."""
+    att = len(w.get('ours_ids' if w['side'] == 'assault' else 'theirs_ids') or [])
+    dfn = len(w.get('theirs_ids' if w['side'] == 'assault' else 'ours_ids') or [])
+    rate, left = att - dfn, max(0, w['required'] - w['score'])
+    if rate > 0:
+        eta = int(now + left / rate)
+        ends = w.get('ends') or 0
+        if ends and eta > ends:
+            verdict = 'too slow to finish before the end' + (' 👍' if w['side'] == 'defend' else ', fill the wall!')
+        else:
+            verdict = f'goal <t:{eta}:R>' + (' ⚠️ get on the wall!' if w['side'] == 'defend' else ' 🔥')
+        return f'📈 +{rate}/sec ({att} attacking vs {dfn} defending) · at this pace: {verdict}'
+    if rate < 0:
+        return f'📉 {rate}/sec ({att} attacking vs {dfn} defending): the score is going down'
+    return f'⏸️ Even wall ({att} vs {dfn}): the score is not moving'
+
+
 def bar(pct, width=10):
     full = round(pct * width / 100)
     return '█' * full + '░' * (width - full)
@@ -155,6 +178,7 @@ def build_board(wars: List[dict], now: float) -> List[discord.Embed]:
                  f'`{bar(pct)}` ' + ('they need' if defend else 'we need') +
                  f" {max(0, w['required'] - w['score']):,} more",
                  f"⏱️ Ends <t:{w['ends']}:R> (<t:{w['ends']}:f>)" if w.get('ends') else '⏱️ End time unknown',
+                 wall_pace(w, now),
                  f"🗺️ [Open the wall]({terr_link(w['territory'])})", '']
         ours = w.get('ours')
         if ours is None:
@@ -475,6 +499,7 @@ class TerritoryTracker:
                 head = (f"🛡️ **{w.get('enemy_name')}** is assaulting our **{w['territory']}**" if w['side'] == 'defend'
                         else f"🏴 We are assaulting **{w['territory']}** (held by **{w.get('enemy_name')}**)")
                 out.append(f"{head}\nWall score {w['score']:,} / {w['required']:,} ({pct}%) `{bar(pct)}`\n"
+                           f"{wall_pace(w, now)}\n"
                            f"Ours on the wall: {len(w.get('ours_ids', []))} · theirs: {len(w.get('theirs_ids', []))}\n"
                            f"Ends <t:{w['ends']}:R> · wall: {terr_link(w['territory'])}")
             return '\n\n'.join(out)

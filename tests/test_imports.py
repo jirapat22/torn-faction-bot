@@ -12112,6 +12112,17 @@ def test_territory_chat_and_channel():
     from features.torn_wiki import load_pages, find_wiki
     assert 'Peace treaty' in str(find_wiki('can we end a territory war early', load_pages()))
     assert channel_topic('🏴-territory-war') == 'territory' and route('territory', 'stats') == 'here'
+    # Pace (MrCarnage's guide): score moves by attackers minus defenders a second.
+    from features.territory import wall_pace
+    w = {'side': 'defend', 'score': 0, 'required': 3600, 'ends': 10 ** 10, 'ours_ids': [1], 'theirs_ids': [2, 3]}
+    assert '+1/sec' in wall_pace(w, 0) and '<t:3600:R>' in wall_pace(w, 0) and 'get on the wall' in wall_pace(w, 0)
+    w['ends'] = 100
+    assert 'too slow' in wall_pace(w, 0)
+    w['ours_ids'] = [1, 4, 5]
+    assert 'going down' in wall_pace(w, 0)
+    for q, page in (('what is early discharge in a territory war', 'Early discharge'),
+                    ('how does the wall score move', 'How the score moves')):
+        assert page in str(find_wiki(q, load_pages())), q
 
 if __name__ == '__main__':
     test_faction_facts_from_pat()
