@@ -11989,6 +11989,126 @@ def test_draft_with_a_length_drops_the_ais_usual_length_line():
     # no length given: the usual length stays
     assert 'Normally runs 24 hours' in enrich_draft('**⛓️ Chain**\n- Saturday 18:00 TCT', ['Chain'])
 
+def test_territory_wars_pure_parts():
+    """Territory wars (29/11/2026): our wars picked from Torn's whole list,
+    sides right, milestones once, the summary and racket lines."""
+    import features.territory as tw
+    payload = {'territorywars': {
+        'ABC': {'territory_war_id': 9, 'assaulting_faction': 777, 'defending_faction': 45, 'score': 600,
+                'required_score': 1000, 'started': 1, 'ends': 2000000000, 'assaulters': [5, 6], 'defenders': [1]},
+        'XYZ': {'territory_war_id': 8, 'assaulting_faction': 1, 'defending_faction': 2, 'score': 0,
+                'required_score': 5, 'started': 1, 'ends': 2, 'assaulters': [], 'defenders': []}}}
+    wars = tw.our_wars(payload, 45)
+    assert list(wars) == ['9'] and wars['9']['side'] == 'defend' and wars['9']['enemy_id'] == 777
+    assert wars['9']['ours_ids'] == [1] and wars['9']['theirs_ids'] == [5, 6]
+    assert tw.our_wars(None, 45) is None and tw.our_wars({'territorywars': {}}, 45) == {}
+    w = dict(wars['9'], enemy_name='Baddies', milestones=[])
+    assert tw.new_milestones(w) == [50]
+    w['milestones'] = [50]; w['score'] = 950
+    assert tw.new_milestones(w) == [75, 90]
+    assert 'they need' not in tw.alert_text(w) and 'Baddies' in tw.alert_text(w) and 'city.php#terrName=ABC' in tw.alert_text(w)
+    assert '50 more' in tw.milestone_text(w, 90) and '—' not in tw.alert_text(w) + tw.milestone_text(w, 90)
+    w['ours'] = ['Ikaros22']
+    w['theirs'] = [(5, 'Strong', {'state': 'Okay'}, {'bs_estimate': 9e9, 'bs_estimate_human': '9b'}),
+                   (6, 'Weak', {'state': 'Okay'}, {'bs_estimate': 1e6, 'bs_estimate_human': '1m'})]
+    board = tw.build_board([w], 100)[0].description
+    assert board.index('Weak') < board.index('Strong') and 'Ikaros22' in board and '95%' in board, board
+    rep = {'territorywarreport': {'war': {'start': 0, 'end': 7200, 'winner': 45, 'result': 'fail_assault'},
+           'territory': {'name': 'ABC'}, 'factions': {
+               '45': {'name': 'Us', 'type': 'defender', 'score': 0, 'joins': 3, 'clears': 1,
+                      'members': {'1': {'name': 'Ikaros22', 'points': 0, 'joins': 3, 'clears': 1},
+                                  '2': {'name': 'Idle', 'points': 0, 'joins': 0, 'clears': 0}}},
+               '777': {'name': 'Baddies', 'type': 'aggressor', 'score': 500, 'joins': 2, 'clears': 0}}}}
+    text = tw.summary_text(rep, 45)
+    assert 'We held **ABC**' in text and 'Ikaros22' in text and 'Idle' not in text and '2 hours' in text, text
+    assert tw.summary_text({'territorywarreport': {}}, 45) is None
+    lines = tw.racket_changes({'AAA': {'name': 'Drug Lab I', 'level': 1}},
+                              {'AAA': {'name': 'Drug Lab II', 'level': 2}, 'BBB': {'name': 'Bordello I', 'level': 1}},
+                              {'AAA': 'ours', 'BBB': 'next to our AAA'})
+    assert len(lines) == 2 and 'our territory' in lines[0] and 'New racket on **BBB**' in lines[1], lines
+
+
+def test_territory_tracker_alerts_once_and_ends_after_two_reads():
+    """One ping per new war, nothing on a failed read, war over only after
+    END_STRIKES good reads without it, then the summary."""
+    import asyncio, tempfile
+    import features.territory as tw
+    posts = []
+
+    class Ch:
+        name = '🏴-territory-war'
+        async def send(self, content=None, **kw):
+            posts.append(content or 'BOARD')
+            class M:
+                id = 1
+                async def pin(self): pass
+            return M()
+        def get_partial_message(self, mid):
+            class P:
+                async def edit(self, **kw): posts.append('EDIT')
+                async def delete(self): posts.append('DELETE')
+            return P()
+
+    class Guild:
+        text_channels = [Ch()]
+        roles = []
+
+    class Bot:
+        def get_guild(self, gid): return Guild()
+        def get_channel(self, cid): return None
+
+    state = {'live': {'territorywars': {'ABC': {
+        'territory_war_id': 9, 'assaulting_faction': 777, 'defending_faction': tw.TORN_FACTION_ID, 'score': 10,
+        'required_score': 1000, 'started': 1, 'ends': 2000000000, 'assaulters': [5], 'defenders': []}}}}
+
+    async def api(endpoint, params=None, **kw):
+        sel = (params or {}).get('selections')
+        if sel == 'territorywars':
+            return state['live']
+        if sel == 'territorywarreport':
+            return {'territorywarreport': {'war': {'winner': tw.TORN_FACTION_ID, 'result': 'fail_assault'},
+                    'territory': {'name': 'ABC'}, 'factions': {str(tw.TORN_FACTION_ID): {'type': 'defender', 'members': {}},
+                                                               '777': {'name': 'Baddies'}}}}
+        return None          # rackets: Torn down, nothing changes
+
+    async def faction(fid, sel='basic', **kw):
+        return {'name': 'Baddies', 'members': {'5': {'name': 'Enemy', 'status': {'state': 'Okay'}}}}
+
+    async def none(*a, **k):
+        return {}
+
+    old = (tw._make_api_request, tw.fetch_any_faction_data, tw.fetch_faction_members, tw.fetch_ffscouter_stats)
+    tw._make_api_request, tw.fetch_any_faction_data, tw.fetch_faction_members, tw.fetch_ffscouter_stats = api, faction, none, none
+    try:
+        t = tw.TerritoryTracker(Bot(), data_dir=tempfile.mkdtemp())
+        asyncio.run(t.tick(now=100))
+        asyncio.run(t.tick(now=220))
+        alerts = [p for p in posts if 'assaulting our territory' in p]
+        assert len(alerts) == 1 and 'Baddies' in alerts[0], posts
+        assert 'assaulting our **ABC**' in t.status_text()
+        state['live'] = None                       # Torn down: nothing ends
+        asyncio.run(t.tick(now=340))
+        assert '9' in t.wars
+        state['live'] = {'territorywars': {}}
+        asyncio.run(t.tick(now=460))
+        assert '9' in t.wars                       # one read without it is not enough
+        asyncio.run(t.tick(now=580))
+        assert '9' not in t.wars and not t.pending, (t.wars, t.pending)
+        assert any('Territory war over: ABC' in p for p in posts) and 'DELETE' in posts, posts
+        assert 'No territory war on right now' in t.status_text()
+    finally:
+        tw._make_api_request, tw.fetch_any_faction_data, tw.fetch_faction_members, tw.fetch_ffscouter_stats = old
+
+
+def test_territory_chat_and_channel():
+    """'tw status' is the bot's card; how-it-works goes to the wiki path;
+    questions in the private #territory-war channel stay there."""
+    from features.ask_ai import is_tw_now
+    from features.ask_channels import channel_topic, route
+    assert is_tw_now('tw status') and is_tw_now("how's the territory war going?") and is_tw_now('are we in a territory war')
+    assert not is_tw_now('how do territory wars work?') and not is_tw_now('what is a racket')
+    assert channel_topic('🏴-territory-war') == 'territory' and route('territory', 'stats') == 'here'
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12212,4 +12332,7 @@ if __name__ == '__main__':
     test_money_howto_gets_the_wiki_and_my_stats_gets_the_card()
     test_finished_torn_event_never_falls_back_to_the_old_hand_date()
     test_draft_with_a_length_drops_the_ais_usual_length_line()
+    test_territory_wars_pure_parts()
+    test_territory_tracker_alerts_once_and_ends_after_two_reads()
+    test_territory_chat_and_channel()
     print('All smoke tests passed.')

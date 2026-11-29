@@ -2181,7 +2181,7 @@ RECORDS_RX = re.compile(r"\b(?:our|ours|we|us|they|them|their|latest|current(?:l
 GAME_TOPIC = re.compile(r"\btorn\b|\btravel\w*|\bfl(?:y|ights?)\b|\bgym\b|\bcrimes?\b|\bitems?\b|\bjobs?\b|"
                         r"\bcompan(?:y|ies)\b|\bstocks?\b|\bdrugs?\b|\beducation\b|\bpropert(?:y|ies)\b|"
                         r"\bcasino\b|\bmissions?\b|\bbazaar\b|\bnerve\b|\benergy\b|\bhappy\b|\bmerits?\b|"
-                        r"\bawards?\b|\bhonou?rs?\b|\bracing\b|\bhunting\b|\bupgrades?\b", re.I)
+                        r"\bawards?\b|\bhonou?rs?\b|\bracing\b|\bhunting\b|\bupgrades?\b|\bterritor(?:y|ies)\b|\brackets?\b", re.I)
 
 
 def _records_cue(q):
@@ -2953,6 +2953,18 @@ WAR_PAST_RX = re.compile(r"\b(?:last|previous|ago|history|rules?|calculat\w*|wor
                          r"did|vs|against)\b|\bwars\b", re.I)
 
 
+# "tw status", "how's the territory war?", "are we in a territory war?":
+# answered by the bot from the territory tracker (features/territory.py),
+# no AI. How-it-works questions are left to the wiki path.
+TW_NOW_RX = re.compile(r"\bterritor(?:y|ies)\b|\btw\b|\bturf\b|\bthe wall\b|\bwall score\b", re.I)
+TW_HOW_RX = re.compile(r"\bhow (?:do|does|to|can)\b|\bwhat (?:is|are|happens)\b|\bexplain\b|\brules?\b|"
+                       r"\bworks?\b|\bcan (?:i|we)\b|\bwhy\b|\bshould\b", re.I)
+
+
+def is_tw_now(question):
+    return bool(TW_NOW_RX.search(question or '') and not TW_HOW_RX.search(question or ''))
+
+
 def war_answer(raw):
     """The live war as a short card: score, lead against the target, time."""
     raw = str(raw or '')
@@ -3016,6 +3028,7 @@ def _has_shortcut(part, facts, history=None):
                 or (STATUS_NOW_RX.search(part) and not STATUS_PAST_RX.search(part))
                 or FACTION_SIZE_RX.search(part)
                 or (WAR_NOW_RX.search(part) and not WAR_PAST_RX.search(part))
+                or is_tw_now(part)
                 or (STRIKES_LIST_RX.search(part) and not names_in(part, facts))
                 or _is_canned(part))
 
@@ -3234,6 +3247,10 @@ async def _answer_question(session, question, facts, history=None, earlier_facts
             and hasattr(facts, 'strikes_card'):
         text = facts.strikes_card()
         return Answer(text, 'bot', facts.strikes_overview(), True, 0)
+    tracker = getattr(getattr(getattr(facts, 'live_tools', None), 'live', None), 'territory_tracker', None)
+    if is_tw_now(question) and tracker is not None:
+        text = tracker.status_text()
+        return Answer(text, 'bot', text, True, 0)
     if WAR_NOW_RX.search(question) and not WAR_PAST_RX.search(question) \
             and getattr(facts, 'live_tools', None) is not None:
         raw = await facts.live_tools.live_status('war')

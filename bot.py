@@ -122,6 +122,7 @@ availability_manager = None
 event_reminder_manager = None
 stakeout_manager = None
 fly_tracker = None
+territory_tracker = None   # territory wars (features/territory.py)
 chain_event_manager = None
 target_manager = None
 chain_log = None
@@ -188,7 +189,7 @@ async def on_ready():
     """Called when the bot successfully connects to Discord"""
     global inactivity_tracker, chain_tracker, war_tracker, verification_system
     global role_sync_manager, activity_profile_manager, enemy_watchlist, availability_manager
-    global event_reminder_manager, stakeout_manager, fly_tracker, _initialized
+    global event_reminder_manager, stakeout_manager, fly_tracker, territory_tracker, _initialized
     global strike_manager, chain_event_manager, target_manager, chain_log, rules_store, incoming_attacks
 
     try:
@@ -354,6 +355,11 @@ async def on_ready():
         fly_tracker.verification_system = verification_system
         await fly_tracker.load_data()
 
+        # Territory wars: alerts, pinned wall board, war-over summary and
+        # racket changes in #territory-war (features/territory.py).
+        from features.territory import TerritoryTracker
+        territory_tracker = TerritoryTracker(bot)
+
         # Target board and retals. Needs verification for the verified role
         # (who may add targets, and who can see the channel it creates).
         from features.targets import TargetManager, RetalView, setup_target_commands
@@ -399,7 +405,8 @@ async def on_ready():
         ask_ai.live = SimpleNamespace(
             bot=bot, war_tracker=war_tracker, chain_tracker=chain_tracker,
             chain_event_manager=chain_event_manager, availability_manager=availability_manager,
-            fly_tracker=fly_tracker, target_manager=target_manager, enemy_watchlist=enemy_watchlist)
+            fly_tracker=fly_tracker, target_manager=target_manager, enemy_watchlist=enemy_watchlist,
+            territory_tracker=territory_tracker)
         from features.ask_actions import ActionView
         bot.add_view(ActionView(ask_ai.actions, ask_ai.live))   # ✅/❌ cards say "expired" after a restart
 
@@ -479,6 +486,8 @@ async def on_ready():
             incoming_attacks_check.start()
         if not member_launch_check.is_running():
             member_launch_check.start()
+        if not territory_check.is_running():
+            territory_check.start()
 
         if not loop_watchdog.is_running():
             loop_watchdog.start()
@@ -1023,6 +1032,22 @@ async def member_launch_check():
         logger.error(f'Error in member launch check: {e!r}')
 
 
+@tasks.loop(minutes=2)
+async def territory_check():
+    """Territory wars we are in: alerts, the pinned board, summaries, and
+    hourly racket changes (features/territory.py). One Torn call a tick."""
+    try:
+        if territory_tracker is not None:
+            await territory_tracker.tick()
+    except Exception as e:
+        logger.error(f'Error in territory check: {e!r}')
+
+
+@territory_check.before_loop
+async def before_territory_check():
+    await bot.wait_until_ready()
+
+
 @member_launch_check.before_loop
 async def before_member_launch_check():
     await bot.wait_until_ready()
@@ -1049,6 +1074,7 @@ def _background_loops():
         'rules_sync_check': rules_sync_check,
         'incoming_attacks_check': incoming_attacks_check,
         'member_launch_check': member_launch_check,
+        'territory_check': territory_check,
     }
 
 

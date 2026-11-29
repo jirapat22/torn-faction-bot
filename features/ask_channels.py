@@ -29,6 +29,7 @@ CHANNEL_TOPICS = [
     ('organised-crime', 'oc'),
     ('organized-crime', 'oc'),
     ('punk-plaza', 'plaza'),
+    ('territory-war', 'territory'),
 ]
 
 TOPIC_RX = {
@@ -40,7 +41,7 @@ TOPIC_RX = {
 
 
 def channel_topic(name, channel_id=None, home_id=None):
-    """'home', 'war', 'chain', 'oc', 'plaza' or 'other' for a channel."""
+    """'home', 'war', 'chain', 'oc', 'plaza', 'territory' or 'other' for a channel."""
     if home_id and channel_id == home_id:
         return 'home'
     n = (name or '').lower()
@@ -68,7 +69,9 @@ def route(where, topic, busy=False, management=False):
     ONE rule. Jokes and chat stay where they were asked; everything else is
     answered in the home channel. Management is never moved. `busy` is
     kept in the signature for old callers and ignored."""
-    if management or where == 'home' or topic == 'fun':
+    # #territory-war is private to its role (29/11/2026): answering there
+    # keeps wall talk with the people on the wall.
+    if management or where in ('home', 'territory') or topic == 'fun':
         return 'here'
     return 'home'
 
