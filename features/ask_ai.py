@@ -2957,8 +2957,10 @@ WAR_PAST_RX = re.compile(r"\b(?:last|previous|ago|history|rules?|calculat\w*|wor
 # answered by the bot from the territory tracker (features/territory.py),
 # no AI. How-it-works questions are left to the wiki path.
 TW_NOW_RX = re.compile(r"\bterritor(?:y|ies)\b|\btw\b|\bturf\b|\bthe wall\b|\bwall score\b", re.I)
-TW_HOW_RX = re.compile(r"\bhow (?:do|does|to|can)\b|\bwhat (?:is|are|happens)\b|\bexplain\b|\brules?\b|"
-                       r"\bworks?\b|\bcan (?:i|we)\b|\bwhy\b|\bshould\b", re.I)
+TW_HOW_RX = re.compile(r"\bhow (?:do|does|did|to|can|much|long|many|often|fast)\b|"
+                       r"\bwhat (?:is|are|happens|does|do|knocks|removes|kicks|counts|gets|if)\b|\bexplain\b|\brules?\b|"
+                       r"\bworks?\b|\bcan (?:i|we|you)\b|\bwhy\b|\bshould\b|\benergy\b|\bcosts?\b|\bcooldowns?\b|"
+                       r"\btips?\b|\bstrateg\w*", re.I)
 
 
 def is_tw_now(question):

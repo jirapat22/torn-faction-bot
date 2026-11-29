@@ -12107,6 +12107,10 @@ def test_territory_chat_and_channel():
     from features.ask_channels import channel_topic, route
     assert is_tw_now('tw status') and is_tw_now("how's the territory war going?") and is_tw_now('are we in a territory war')
     assert not is_tw_now('how do territory wars work?') and not is_tw_now('what is a racket')
+    for q in ('how much energy to join the wall?', 'what knocks someone off the wall', 'how long does a territory war last'):
+        assert not is_tw_now(q), q
+    from features.torn_wiki import load_pages, find_wiki
+    assert 'Peace treaty' in str(find_wiki('can we end a territory war early', load_pages()))
     assert channel_topic('🏴-territory-war') == 'territory' and route('territory', 'stats') == 'here'
 
 if __name__ == '__main__':
