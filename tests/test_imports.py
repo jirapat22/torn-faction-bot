@@ -12241,6 +12241,10 @@ def test_tw_status_uses_the_tracker_and_tw_advice_uses_the_checklist():
     asyncio.run(answer_question(None, 'make an announcement about a territory war defence saturday 6pm TCT',
                                 fb, [], providers=[('x', ai)], management=True))
     assert seen, 'the draft must reach the AI, not the status card'
+    from features.torn_events import detect_events, enrich_draft
+    assert 'Ranked war' not in detect_events('announcement: territory war defence saturday 6pm TCT')
+    assert 'Ranked war' in detect_events('ranked war saturday') and 'Ranked war' in detect_events('war on saturday')
+    assert 'Revives OFF' not in enrich_draft('**🛡️ Territory War Defence**\n- Saturday', ['Ranked war'])
     for q in ('when is the next ranked war', "who are we fighting next", 'are we enlisted', "when's the war"):
         assert WAR_NEXT_RX.search(q), q
     assert not WAR_NEXT_RX.search('how did the last war go')

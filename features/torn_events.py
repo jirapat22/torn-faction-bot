@@ -320,7 +320,9 @@ def events_tab_lines(words, tab_path, now, shown=()):
 
 # Words that say a faction weekly event is in the text.
 _FACTION_CUES = {
-    'Ranked war': re.compile(r'\b(wars?|enlist\w*|ranked)\b', re.I),
+    # A territory war is not a ranked war: its draft got "lasts a week at
+    # most, matchmaking on Tuesdays, revives OFF" (audit 30/11/2026).
+    'Ranked war': re.compile(r'\b(?<!territory )(?<!turf )(wars?|enlist\w*|ranked)\b', re.I),
     'Chain': re.compile(r'\bchain(s|ing)?\b', re.I),
     'Happy jump': re.compile(r'\bhappy\s*jump\w*\b', re.I),
 }
@@ -389,7 +391,7 @@ FACTION_DETAILS = {
     ],
 }
 _LINE_CUES = {
-    'Ranked war': re.compile(r'\b(wars?|enlist\w*)\b', re.I),
+    'Ranked war': re.compile(r'\b(?<!territory )(?<!turf )(wars?|enlist\w*)\b', re.I),
     'Happy jump': re.compile(r'happy\s*jump', re.I),
     'Chain': re.compile(r'\bchain', re.I),
 }
