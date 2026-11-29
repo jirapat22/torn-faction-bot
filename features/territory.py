@@ -516,8 +516,13 @@ class TerritoryTracker:
             held = ''
         elif self.own:
             held = f" We hold {plural(len(self.own), 'territory', 'territories')}: {', '.join(self.own)}."
+            # "what rackets do we have?" (audit 30/11/2026: got the OC list).
+            # Names and levels only, like the racket posts.
+            ours = [f"**{r.get('name')}** (level {r.get('level')}) on {c}" for c, r in sorted(self.rackets.items())
+                    if c in self.own and isinstance(r, dict)]
+            held += (' Rackets on it: ' + ', '.join(ours) + '.') if ours else ' No rackets on it.'
         else:
-            held = ' We hold no territory right now.'
+            held = ' We hold no territory right now, so no rackets either.'
         last = ''
         if self.last_war:
             lw = self.last_war

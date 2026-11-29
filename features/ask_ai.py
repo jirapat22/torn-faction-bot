@@ -2713,7 +2713,13 @@ FACTION_RANK_RX = re.compile(r"\brank\w*\b.{0,25}\b(?:we|us|our faction|the fact
 MY_RANK_RX = re.compile(r"\b(?:where|how) do i (?:rank|stack up|compare)\b(?! up)|\bmy (?:rank|ranking|place|spot)\b", re.I)
 
 
-CHAIN_TOPIC_RX = re.compile(r"\bchain(?:s|ers?|ing)?\b", re.I)
+CHAIN_TOPIC_RX = re.compile(r"\bchain(?:s|ers?|ing|ed)?\b", re.I)
+# "How many chain hits did I make?" is the card's "You:" line. By the time
+# it gets here "I" is already the asker's Torn name (first_person), so
+# "did <name> make" / "<name>'s" count as the asker's own (is_chain_top is
+# only used when nobody ELSE is named).
+CHAIN_MINE_RX = re.compile(r"\bhow many (?:chain )?hits\b|\bmy (?:chain )?hits\b|\b(?:where|how) (?:do|does) \S+ "
+                           r"(?:rank|stack up|compare)\b", re.I)
 
 
 def is_chain_top(question, any_topic=False):
@@ -2724,9 +2730,13 @@ def is_chain_top(question, any_topic=False):
         return False
     if any_topic:
         return True
-    if FACTION_RANK_RX.search(q) or re.search(r'\b(?:respect|bonus|rules?|how (?:do|does|to)\b(?! i (?:rank|compare|stack)))', q, re.I):
+    # Hits TAKEN in a chain are not on the card (it counts hits made).
+    if FACTION_RANK_RX.search(q) or WAR_TOP_OTHER_STAT_RX.search(q) or \
+            re.search(r'\b(?:bonus|rules?|how (?:do|does|to)\b(?! \S+ (?:rank|compare|stack)))', q, re.I):
         return False
-    top = WAR_TOP_RX.search(q) or re.search(r'\bchainers?\b', q, re.I) and re.search(r'\b(?:top|best|most|who)\b', q, re.I)
+    top = WAR_TOP_RX.search(q) or CHAIN_MINE_RX.search(q) or \
+        re.search(r'\bchain(?:ers?|ed)\b', q, re.I) and re.search(r'\b(?:top|best|most|who)\b', q, re.I) or \
+        re.search(r'\bwho\b.{0,30}\bmost\b', q, re.I)
     return bool(top and not WAR_TOP_NEG_RX.search(q))
 
 
@@ -3084,6 +3094,13 @@ def status_now_answer(question, roster, now):
 WAR_NOW_RX = re.compile(r"\bwar ?score\b|\bscore\b[^?\n]{0,20}\bwar\b|\bhow(?:'s| is|s) (?:the |our |this )?war\b|"
                         r"\b(?:are|r) we (?:winning|losing|ahead|behind|at war|in a war)\b|\bup with the war\b|"
                         r"\bwar status\b|\bwho(?:'s| is|s) winning\b|\bwar (?:going|goin)\b", re.I)
+# "When is the next ranked war?" got the events calendar from the AI in 14s
+# (audit 30/11/2026); live_status('war') already knows the enlisted war.
+WAR_NEXT_RX = re.compile(r"\bnext (?:ranked |rank |rw )?war\b|\bwhen(?:'s| is|s) (?:the |our )?(?:ranked |rank |rw )?war\b|"
+                         r"\bwhen (?:do|are|will) we (?:war|fight)\w*\b|\bare we enlisted\b|\bnext (?:opponent|enemy)\b|"
+                         r"\bwho(?:'s| is| are|s) (?:we )?(?:fighting|vs|against|warring) next\b", re.I)
+NEXT_WAR_NOTE = ('-# Torn matchmakes enlisted factions every Tuesday, and we war on the weekend '
+                 '(we alternate war weeks and training weeks).')
 WAR_PAST_RX = re.compile(r"\b(?:last|previous|ago|history|rules?|calculat\w*|works?|trends?|before|was|were|"
                          r"did|vs|against)\b|\bwars\b", re.I)
 
@@ -3091,7 +3108,7 @@ WAR_PAST_RX = re.compile(r"\b(?:last|previous|ago|history|rules?|calculat\w*|wor
 # "tw status", "how's the territory war?", "are we in a territory war?":
 # answered by the bot from the territory tracker (features/territory.py),
 # no AI. How-it-works questions are left to the wiki path.
-TW_NOW_RX = re.compile(r"\bterritor(?:y|ies)\b|\btw\b|\bturf\b|\bthe wall\b|\bwall score\b", re.I)
+TW_NOW_RX = re.compile(r"\bterritor(?:y|ies)\b|\btw\b|\bturf\b|\bthe wall\b|\bwall score\b|\brackets?\b", re.I)
 TW_HOW_RX = re.compile(r"\bhow (?:do|does|did|to|can|much|long|many|often|fast)\b|"
                        r"\bwhat (?:is|are|happens|does|do|knocks|removes|kicks|counts|gets|if)\b|\bexplain\b|\brules?\b|"
                        r"\bworks?\b|\bcan (?:i|we|you)\b|\bwhy\b|\bshould\b|\benergy\b|\bcosts?\b|\bcooldowns?\b|"
@@ -3328,11 +3345,17 @@ async def _answer_question(session, question, facts, history=None, earlier_facts
         if ANNOUNCE_RX.search(question) and re.search(r'\b(?:make|write|post|draft|send|create|do|put up)\b',
                                                      question, re.I):
             return Answer(MEMBER_REFUSAL, 'none', '', True, 0, kind='ask')
-    if is_chain_top(question) and not names_in(question, facts) and hasattr(facts, 'chain_board'):
+    # The asker's own name doesn't count as "someone named": first_person
+    # turned "where do I rank in chains?" into "where does <them> rank",
+    # which then skipped the card and the AI said "rankings are not
+    # recorded" (audit 30/11/2026).
+    me = (getattr(facts, 'asker', None) or (None, ''))[1].lower()
+    named_else = [n for n in names_in(question, facts) if n.lower() != me]
+    if is_chain_top(question) and not named_else and hasattr(facts, 'chain_board'):
         board = facts.chain_board(question)
         if board:
             return Answer(board, 'bot', '', True, 0)
-    if management and is_war_top(question) and not names_in(question, facts) and hasattr(facts, 'war_board'):
+    if management and is_war_top(question) and not named_else and hasattr(facts, 'war_board'):
         # Management too: the same question took the AI 40s, then 124s (audit
         # 28/11/2026) to copy what this card already says. The full report
         # is still one question away.
@@ -3406,13 +3429,20 @@ async def _answer_question(session, question, facts, history=None, earlier_facts
         text = facts.strikes_card()
         return Answer(text, 'bot', facts.strikes_overview(), True, 0)
     tracker = getattr(getattr(getattr(facts, 'live_tools', None), 'live', None), 'territory_tracker', None)
-    if is_tw_now(question) and tracker is not None:
+    # Not inside a draft: "make an announcement about a territory war
+    # defence" got the status card instead of the draft (audit 30/11/2026).
+    if is_tw_now(question) and tracker is not None and not in_draft and not ANNOUNCE_RX.search(question) \
+            and not (management and ACTION_RX.search(question)):
         text = tracker.status_text()
         return Answer(text, 'bot', text, True, 0)
-    if WAR_NOW_RX.search(question) and not WAR_PAST_RX.search(question) \
-            and getattr(facts, 'live_tools', None) is not None:
+    nxt = bool(WAR_NEXT_RX.search(question)) and not re.search(r'\b(?:last|previous|ago|history|rules?)\b', question, re.I)
+    if (nxt or WAR_NOW_RX.search(question) and not WAR_PAST_RX.search(question)) \
+            and getattr(facts, 'live_tools', None) is not None and not in_draft:
         raw = await facts.live_tools.live_status('war')
-        return Answer('Checked Torn just now 👀\n\n' + war_answer(raw), 'bot', raw, True, 0)
+        text = war_answer(raw)
+        if nxt and 'none is enlisted' in text:
+            text += '\n' + NEXT_WAR_NOTE
+        return Answer('Checked Torn just now 👀\n\n' + text, 'bot', raw, True, 0)
     if FACTION_SIZE_RX.search(question) and hasattr(facts, 'roster'):
         text = (f"We've got **{len(roster)}** members in the faction right now 🤘" if roster is not None else
                 "Torn isn't answering right now, so I can't count heads 🤷 Try again in a minute.")

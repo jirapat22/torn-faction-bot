@@ -12185,6 +12185,14 @@ def test_chain_top_10_and_public_top_for_members():
     assert '**Alphadog** is #1' in ask('how many chain hits does Alphadog have?').text
     assert ask('how active is Alphadog?').text == OTHERS_REFUSAL
     assert ask('who chained the least, Alphadog?').text == OTHERS_REFUSAL
+    # Audit 30/11/2026: "I" is the asker's own name by now, which skipped the
+    # card ("rankings are not recorded"); "who chained the most" was refused.
+    for q in ('where do I rank in chains', 'how many hits did I make in the last chain',
+              'who chained the most in the last chain'):
+        a = ask(q)
+        assert 'Top 10 chainers' in a.text and a.provider == 'bot', (q, a.text)
+    assert '#2 of 3' in ask('where do I rank in chains').text
+    assert not is_chain_top('who took the most hits in the chain')
 
 
 def test_chain_event_end_rerun_uses_saved_totals():
@@ -12222,6 +12230,28 @@ def test_tw_status_uses_the_tracker_and_tw_advice_uses_the_checklist():
         raise AssertionError('the AI must not be asked')
     ans = asyncio.run(answer_question(None, 'tw status', fb, [], providers=[('x', no_ai)], management=True))
     assert ans.provider == 'bot' and 'No territory war on right now' in ans.text, ans.text
+    # Audit 30/11/2026: rackets are territory, not OCs; an announcement about
+    # a territory war is a draft, not a status question.
+    from features.ask_ai import is_tw_now, WAR_NEXT_RX
+    assert is_tw_now('what rackets do we have') and not is_tw_now('what is a racket')
+    seen = []
+    async def ai(session, messages, f, used):
+        seen.append(messages[-1]['content'])
+        return 'What should the post say?'
+    asyncio.run(answer_question(None, 'make an announcement about a territory war defence saturday 6pm TCT',
+                                fb, [], providers=[('x', ai)], management=True))
+    assert seen, 'the draft must reach the AI, not the status card'
+    for q in ('when is the next ranked war', "who are we fighting next", 'are we enlisted', "when's the war"):
+        assert WAR_NEXT_RX.search(q), q
+    assert not WAR_NEXT_RX.search('how did the last war go')
+
+    import features.territory as tw
+    t = tw.TerritoryTracker(None, data_dir=__import__('tempfile').mkdtemp())
+    t.own, t.rackets = [], {}
+    assert 'no rackets either' in t.status_text()
+    t.own, t.rackets = ['ABC'], {'ABC': {'name': 'Ganja Farm', 'level': 2}, 'XYZ': {'name': 'Other', 'level': 1}}
+    st = t.status_text()
+    assert 'Ganja Farm** (level 2) on ABC' in st and 'Other' not in st, st
 
 def test_gym_wiki_page_answers_gym_questions():
     """Pat pasted the wiki Gym page (30/11/2026, after HUNdredd's "stuck at
