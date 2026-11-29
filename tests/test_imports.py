@@ -10052,7 +10052,7 @@ def test_saved_wiki_pages_answer_the_right_section():
     assert t.stem('mugging') == t.stem('mug') and t.stem('reviver') == t.stem('revive')
     # Topic gate: one stray word never opens a page.
     assert first('how do i make money in torn?') is None       # "money" sits in a hospital section
-    assert first("what's the best gym?") is None                # "Best of the Lot" is an OC
+    assert 'Best gym for one stat' in first("what's the best gym?")   # Gym page, not the "Best of the Lot" OC
     assert first('how do i get more energy?') is None           # "Revive energy cost"
     # Slang reaches the words the page uses.
     assert 'Respect per hit' in first("what's a retal?") and 'Respect per hit' in first('what does ff mean?')
