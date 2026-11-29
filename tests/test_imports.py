@@ -12194,6 +12194,20 @@ def test_tw_status_uses_the_tracker_and_tw_advice_uses_the_checklist():
     ans = asyncio.run(answer_question(None, 'tw status', fb, [], providers=[('x', no_ai)], management=True))
     assert ans.provider == 'bot' and 'No territory war on right now' in ans.text, ans.text
 
+def test_gym_wiki_page_answers_gym_questions():
+    """Pat pasted the wiki Gym page (30/11/2026, after HUNdredd's "stuck at
+    13k" question). Gym questions find the right section, and the page keeps
+    Pat's rules (no prices, no Xanax)."""
+    from features.ask_ai import FactBook, mechanics_sections
+    fb = FactBook('data', roster={})
+    for q, sec in (('which gym is best for defense?', 'Best gym for one stat'),
+                   ('how much happy do i lose training?', 'Happy loss'),
+                   ('what are the requirements for balboas?', 'Specialist gyms'),
+                   ('how does the gym gains formula work', 'gym gains formula')):
+        assert sec in str(mechanics_sections(q, fb)[:1]), q
+    text = open('features/wiki/gym.md').read()
+    assert '$' not in text and 'xanax' not in text.lower() and '\u2014' not in text
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12423,4 +12437,5 @@ if __name__ == '__main__':
     test_chain_top_10_and_public_top_for_members()
     test_chain_event_end_rerun_uses_saved_totals()
     test_tw_status_uses_the_tracker_and_tw_advice_uses_the_checklist()
+    test_gym_wiki_page_answers_gym_questions()
     print('All smoke tests passed.')
