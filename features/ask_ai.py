@@ -1776,39 +1776,57 @@ async def _ask_gemini_lite(session, messages, facts, used):
 # always did, and aigw is skipped for AIGW_COOLDOWN_S so a busy burst pays
 # for a failure only once. Each provider inside aigw waits at most
 # BACKUP_TIMEOUT_S (the slowest real Groq answer was 13s, 24-30/11/2026).
+#
+# Each aigw step asks for ONE provider (01/12/2026). Asking for "Groq then
+# Gemini" in one go was measured slower: when Groq hit its per-minute limit,
+# aigw then waited 25s on a timing-out Gemini before the bot's own (faster)
+# backups got a turn, 40s instead of 15s. Now aigw is asked for Groq first
+# (a rate limit comes back in a blink, then the bot's own Groq waits it out
+# as before), and for Gemini later, at Gemini's old place in the chain. The
+# bot no longer holds its own Gemini key, so aigw is its only way to Gemini.
 AIGW_URL = os.getenv('AIGW_URL', '').rstrip('/')
-AIGW_ROUND_S = 2 * BACKUP_TIMEOUT_S + 5   # Groq + Gemini inside aigw, plus a little slack
+AIGW_ROUND_S = BACKUP_TIMEOUT_S + 5   # one provider inside aigw, plus a little slack
 AIGW_COOLDOWN_S = 120
+# Two kinds of "skip aigw for a while": the whole gateway down/unreachable
+# (every aigw step skips), or one provider busy behind it (only that step).
 _aigw_skip_until = 0.0
+_aigw_busy_until = {}
 
 
-async def _ask_aigw(session, messages, facts, used):
+async def _ask_aigw(session, messages, facts, used, only='Groq'):
+    """One aigw step: the conversation goes to aigw's `only` provider (e.g.
+    'Groq'), the bot runs any tools itself. NotCapable = try the next step."""
     global _aigw_skip_until
     if not AIGW_URL:
         raise NotCapable('aigw not configured')
-    if time.monotonic() < _aigw_skip_until:
+    now = time.monotonic()
+    if now < _aigw_skip_until or now < _aigw_busy_until.get(only, 0.0):
         raise NotCapable('aigw skipped (failed a moment ago)')
     key = os.getenv('AIGW_KEY', '')
     headers = {'Authorization': f'Bearer {key}'} if key else {}
     msgs = list(messages)
     for _ in range(MAX_ROUNDS):
         body = {'app': 'apexpunk', 'messages': msgs, 'tools': getattr(facts, 'tool_specs', TOOL_SPECS),
-                'tool_choice': 'auto', 'temperature': 0.2, 'timeout_s': BACKUP_TIMEOUT_S}
+                'tool_choice': 'auto', 'temperature': 0.2, 'timeout_s': BACKUP_TIMEOUT_S,
+                'providers': [only]}
         effort = getattr(facts, 'reasoning', None)
         if effort:
             body['reasoning_effort'] = effort
         try:
             async with session.post(f'{AIGW_URL}/v1/chat', headers=headers, json=body,
                                     timeout=aiohttp.ClientTimeout(total=AIGW_ROUND_S)) as r:
+                if r.status == 502:
+                    # The provider failed behind aigw (busy or down): skip
+                    # just this step for a while, other aigw steps still run.
+                    _aigw_busy_until[only] = time.monotonic() + AIGW_COOLDOWN_S
+                    raise NotCapable(f'aigw {only} 502')
                 if r.status != 200:
-                    # 502 = Groq and Gemini both failed behind aigw (busy or down)
+                    # aigw itself is unhappy (restarting, 503, bad key): skip it all.
+                    _aigw_skip_until = time.monotonic() + AIGW_COOLDOWN_S
                     raise NotCapable(f'aigw {r.status}')
                 data = await r.json()
             msg = data['message']
             calls = msg.get('tool_calls') or []
-        except NotCapable:
-            _aigw_skip_until = time.monotonic() + AIGW_COOLDOWN_S
-            raise
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             _aigw_skip_until = time.monotonic() + AIGW_COOLDOWN_S
             raise NotCapable(f'aigw unreachable: {type(e).__name__}')
@@ -1832,7 +1850,15 @@ async def _ask_aigw(session, messages, facts, used):
 # after ~18s each, while OpenRouter answered right in 7-13s (24/11/2026).
 # NVIDIA last of the big ones (right, but once 52s). Mistral answers 429 at
 # once until its free plan is on, so its place costs nothing.
+async def _ask_aigw_gemini(session, messages, facts, used):
+    return await _ask_aigw(session, messages, facts, used, only='Gemini')
+
+
+# 'aigw' = Groq via aigw, 'aigw Gemini' = Gemini via aigw. The bot's own
+# 'Gemini' rows stay but are skipped instantly while it has no Gemini key
+# (removed 01/12/2026, aigw holds it); put the key back to bring them back.
 PROVIDERS = [('aigw', _ask_aigw), ('Groq', _ask_groq_big), ('OpenRouter', _ask_openrouter),
+             ('aigw Gemini', _ask_aigw_gemini),
              ('Gemini', _ask_gemini), ('Mistral', _ask_mistral), ('NVIDIA', _ask_nvidia),
              ('Gemini lite', _ask_gemini_lite), ('Groq small', _ask_groq_small), ('local AI', _ask_local)]
 # Up to a minute: measured, the Mac's AI takes 40-90s AND is weaker (it once

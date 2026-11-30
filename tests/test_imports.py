@@ -8412,7 +8412,7 @@ def test_ask_ai_audit_fixes_chat_numbers_war_order_and_groq_hiccups():
     # The backups: same code path, skipped instantly with no key, in the
     # chain after Groq's big model and before its small one. (The keyless
     # Cerebras row was removed 30/11/2026: Cerebras went paid.)
-    assert [n for n, _ in a.PROVIDERS] == ['aigw', 'Groq', 'OpenRouter', 'Gemini', 'Mistral', 'NVIDIA',
+    assert [n for n, _ in a.PROVIDERS] == ['aigw', 'Groq', 'OpenRouter', 'aigw Gemini', 'Gemini', 'Mistral', 'NVIDIA',
                                           'Gemini lite', 'Groq small', 'local AI']
     assert 'Cerebras' not in a.CLOUD
     # Mistral and OpenRouter (free backups, Pat 24/11/2026): skipped
@@ -8472,7 +8472,8 @@ def test_ask_aigw_first_with_the_own_chain_behind():
             self.ran.append((name, args))
             return 'WAR 9 vs Foes: 120 hits'
 
-    saved = (a.AIGW_URL, a._aigw_skip_until, os.environ.get('AIGW_KEY'))
+    saved = (a.AIGW_URL, a._aigw_skip_until, os.environ.get('AIGW_KEY'), dict(a._aigw_busy_until))
+    a._aigw_busy_until.clear()
     try:
         # Not switched on: skipped instantly, nothing sent.
         a.AIGW_URL, a._aigw_skip_until = '', 0.0
@@ -8502,10 +8503,13 @@ def test_ask_aigw_first_with_the_own_chain_behind():
         assert body['app'] == 'apexpunk' and body['reasoning_effort'] == 'high'
         assert body['timeout_s'] == a.BACKUP_TIMEOUT_S and body['temperature'] == 0.2
         assert body['tools'] == Facts.tool_specs and body['tool_choice'] == 'auto'
+        # One provider per aigw step (01/12/2026): Groq first, so a rate limit
+        # comes back at once instead of waiting on Gemini behind it.
+        assert body['providers'] == ['Groq']
         second = s.sent[1][1]['json']['messages']
         assert second[-1] == {'role': 'tool', 'tool_call_id': 'c1', 'content': 'WAR 9 vs Foes: 120 hits'}
 
-        # Groq and Gemini both failed behind aigw (502): hand over, then skip aigw for a while.
+        # Groq busy behind aigw (502): hand over, then skip the Groq step for a while...
         s = Session([Resp(502, {'error': 'all providers failed'})])
         try:
             asyncio.run(a._ask_aigw(s, [], Facts(), []))
@@ -8519,6 +8523,25 @@ def test_ask_aigw_first_with_the_own_chain_behind():
         except a.NotCapable as e:
             assert 'skipped' in str(e)
         assert s2.sent == []
+        # ...but the Gemini step still asks aigw (only for Gemini).
+        s3 = Session([Resp(200, {'message': {'role': 'assistant', 'content': 'Gemini here.'}, 'provider': 'Gemini'})])
+        text, _ = asyncio.run(a._ask_aigw_gemini(s3, [], Facts(), []))
+        assert text == 'Gemini here.' and s3.sent[0][1]['json']['providers'] == ['Gemini']
+        assert s3.sent[0][1]['timeout'].total == a.AIGW_ROUND_S
+
+        # aigw itself unhappy (503 = can't serve): every aigw step is skipped.
+        a._aigw_busy_until.clear()
+        s = Session([Resp(503, {'error': 'not ready'})])
+        try:
+            asyncio.run(a._ask_aigw_gemini(s, [], Facts(), []))
+            assert False, 'a 503 must raise NotCapable'
+        except a.NotCapable:
+            pass
+        try:
+            asyncio.run(a._ask_aigw(Session([]), [], Facts(), []))
+            assert False, 'aigw that just answered 503 must be skipped for Groq too'
+        except a.NotCapable as e:
+            assert 'skipped' in str(e)
 
         # aigw down (container restarting): same hand-over.
         a._aigw_skip_until = 0.0
@@ -8541,6 +8564,8 @@ def test_ask_aigw_first_with_the_own_chain_behind():
         assert a._aigw_skip_until == 0.0
     finally:
         a.AIGW_URL, a._aigw_skip_until = saved[0], saved[1]
+        a._aigw_busy_until.clear()
+        a._aigw_busy_until.update(saved[3])
         if saved[2] is None:
             os.environ.pop('AIGW_KEY', None)
         else:
