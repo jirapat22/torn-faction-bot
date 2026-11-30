@@ -2333,7 +2333,9 @@ RECORDS_RX = re.compile(r"\b(?:our|ours|we|us|they|them|their|latest|current(?:l
 GAME_TOPIC = re.compile(r"\btorn\b|\btravel\w*|\bfl(?:y|ights?)\b|\bgym\b|\bcrimes?\b|\bitems?\b|\bjobs?\b|"
                         r"\bcompan(?:y|ies)\b|\bstocks?\b|\bdrugs?\b|\beducation\b|\bpropert(?:y|ies)\b|"
                         r"\bcasino\b|\bmissions?\b|\bbazaar\b|\bnerve\b|\benergy\b|\bhappy\b|\bmerits?\b|"
-                        r"\bawards?\b|\bhonou?rs?\b|\bracing\b|\bhunting\b|\bupgrades?\b|\bterritor(?:y|ies)\b|\brackets?\b|\bwall\b", re.I)
+                        r"\bawards?\b|\bhonou?rs?\b|\bracing\b|\bhunting\b|\bupgrades?\b|\bterritor(?:y|ies)\b|\brackets?\b|\bwall\b|"
+                        r"\battack(?:s|ing)?\b|\bmug\w*|\bhospitali[sz]e\b|\bstalemate\w*|\bcrit(?:s|ical)?\b|"
+                        r"\barmou?r\b|\bleave or (?:hosp|mug)\w*|\b(?:hosp|mug)\w* or leave\b", re.I)
 
 
 def _records_cue(q):
