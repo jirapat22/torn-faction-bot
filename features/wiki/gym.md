@@ -39,8 +39,14 @@ Gym: strength / speed / defense / dexterity gains, then estimated energy to unlo
 - The Edge: 6.8 / 7.0 / 7.0 / 6.8, next after 106,305
 - George's: 7.3 / 7.3 / 7.3 / 7.3. After unlocking George's you no longer gain gym EXP.
 
-## Best gym for one stat (which gym is better)
+## Best gym for one stat (which gym is better, best gym for defense, strength, speed, dexterity)
 Compare the bars for the stat you train, not the gym's level: a newer gym can be worse for one stat. Defense: Racing Fitness 4.8 is lower than Anabolic Anomalies 5.2, Complete Cardio is 5.5. A higher number for your stat means more gain from the same energy and happy.
+Highest gains for each stat (from the tables on this page). Standard gyms first, then specialist gyms, which need their requirements met:
+- Defense: George's 7.3 (Last Round and The Edge 7.0, Cha Cha's 6.8). Specialist: Balboas 7.5, Mr. Isoyamas 8.0, The Sports Science Lab 9.0.
+- Dexterity: George's 7.3 (Cha Cha's 7.0). Specialist: Balboas 7.5, Elites 8.0, The Sports Science Lab 9.0.
+- Strength: George's 7.3 (Atlas 7.0). Specialist: Frontline Fitness 7.5, Gym 3000 8.0, The Sports Science Lab 9.0.
+- Speed: George's 7.3 (The Edge 7.0). Specialist: Frontline Fitness 7.5, Total Rebound 8.0, The Sports Science Lab 9.0.
+Fight Club gives 10.0 in every stat but is invite only.
 
 ## Specialist gyms and requirements
 If you stop meeting a specialist gym's requirement you are kicked out, but keep the membership and can rejoin once you meet it again.

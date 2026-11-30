@@ -12271,6 +12271,44 @@ def test_gym_wiki_page_answers_gym_questions():
     text = open('features/wiki/gym.md').read()
     assert '$' not in text and 'xanax' not in text.lower() and '\u2014' not in text
 
+def test_audit_30_11_followups_compare_and_short_wiki_prompt():
+    """Pat, 30/11/2026, the audit's three proposals: "the 2nd one" after a
+    top 10 card reads that card; "compare me and X in chains" adds the
+    asker's own line; wiki and Torn-advice questions get the short prompt
+    and only the wiki tool (they spilled off Groq's per-minute limit)."""
+    import asyncio, json
+    from features.ask_ai import card_followup, FactBook, answer_question, wiki_prompt
+    card = ('📊 **Last war**\n🏆 **Top 10 hitters**\n1. Alphadog · 128\n2. Bravoman · 125\n2. Charlie9 · 125\n'
+            '🫵 **You:** #2 of 3 · 125 hits')
+    h = [{'role': 'user', 'content': 'top hitters'}, {'role': 'assistant', 'content': card}]
+    assert card_followup('how many hits did the 2nd one make?', h).startswith('#2 **Bravoman** · 125 hits')
+    assert 'Charlie9' in card_followup('who was 3rd?', h) and 'Alphadog' in card_followup('the top one?', h)
+    assert card_followup('what is the 2nd rule', h) is None
+    assert card_followup('who was 2nd?', [{'role': 'assistant', 'content': 'hello'}]) is None
+
+    fb = FactBook('data', roster={'1': {'name': 'Alphadog'}, '2': {'name': 'Bravoman'}})
+    fb.chain_log = {'chains': {'10': {'start': fb.now - 9000, 'end': fb.now - 8000, 'length': 150,
+                                      'hits': {'1': [100, 0], '2': [50, 0]}}}}
+    fb.asker, fb.management = ('2', 'Bravoman'), False
+
+    async def no_ai(*a, **k):
+        raise AssertionError('the AI must not be asked')
+    ans = asyncio.run(answer_question(None, 'compare me and Alphadog in chains', fb, [],
+                                      providers=[('x', no_ai)], management=False))
+    assert '**Alphadog** is #1' in ans.text and '🫵 **You:** #2 of 2' in ans.text, ans.text
+
+    seen = {}
+
+    async def ai(session, messages, f, used):
+        seen['msgs'], seen['tools'] = messages, [t['function']['name'] for t in f.tool_specs]
+        return 'ok', messages
+    for q in ('how do territory wars work?', 'what should i do in a territory war?'):
+        asyncio.run(answer_question(None, q, FactBook('data', roster={}), [], providers=[('x', ai)], management=False))
+        assert seen['tools'] == ['torn_lookup'], (q, seen['tools'])
+        assert seen['msgs'][0]['content'].startswith(wiki_prompt()[:200]), q
+        assert 'RULES FOR RECORDS' not in seen['msgs'][0]['content'], q
+    assert '—' not in wiki_prompt()
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12502,4 +12540,5 @@ if __name__ == '__main__':
     test_chain_event_end_rerun_uses_saved_totals()
     test_tw_status_uses_the_tracker_and_tw_advice_uses_the_checklist()
     test_gym_wiki_page_answers_gym_questions()
+    test_audit_30_11_followups_compare_and_short_wiki_prompt()
     print('All smoke tests passed.')
