@@ -241,7 +241,37 @@ def _matches(words, title):
     return False
 
 
-def events_text(query='', path=CALENDAR_FILE, now=None, limit=8, tab_path=None):
+# "What's on this week?" (audit 30/11/2026): the AI listed events 9+ days
+# away as if they were this week. The window is worked out here, and an
+# empty one is said plainly with what comes next.
+WINDOW_WORDS = [
+    (re.compile(r'\btoday\b|\btonight\b|\brn\b|\bright now\b', re.I), 'today', 0),
+    (re.compile(r'\btomorrow\b', re.I), 'tomorrow', 1),
+    (re.compile(r'\bthis weekend\b|\bweekend\b', re.I), 'this weekend', None),
+    (re.compile(r'\bthis week\b|\bnext (?:few|7) days\b', re.I), 'this week', 7),
+    (re.compile(r'\bthis month\b|\bnext (?:few weeks|30 days)\b', re.I), 'this month', 30),
+]
+
+
+def asked_window(text, now):
+    """(label, start, end) for a time window in the question, or None."""
+    from datetime import datetime, timezone, timedelta
+    day0 = datetime.fromtimestamp(now, tz=timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    for rx, label, days in WINDOW_WORDS:
+        if not rx.search(text or ''):
+            continue
+        if label == 'today':
+            return label, now, (day0 + timedelta(days=1)).timestamp()
+        if label == 'tomorrow':
+            return label, (day0 + timedelta(days=1)).timestamp(), (day0 + timedelta(days=2)).timestamp()
+        if label == 'this weekend':
+            sat = day0 + timedelta(days=(5 - day0.weekday()) % 7)
+            return label, max(now, sat.timestamp()), (sat + timedelta(days=2)).timestamp()
+        return label, now, now + days * 86400
+    return None
+
+
+def events_text(query='', path=CALENDAR_FILE, now=None, limit=8, tab_path=None, asked=''):
     """
     Plain-English event facts for the AI. A query matches event names (and
     "next"/"upcoming"/empty lists what's coming up). Faction events are
@@ -267,6 +297,20 @@ def events_text(query='', path=CALENDAR_FILE, now=None, limit=8, tab_path=None):
         else:
             picked = [e for e in torn if (e.get('end') or 0) >= now]
         picked.sort(key=lambda e: e.get('start') or 0)
+        win = asked_window(f'{query} {asked}', now) if not words and now else None
+        if win:
+            label, w0, w1 = win
+            def _span(e):
+                st, en, _ = api_window(e)
+                return st.timestamp(), en.timestamp()
+            inside = [e for e in picked if _span(e)[0] < w1 and _span(e)[1] >= w0]
+            if inside:
+                out.append(f'ON {label.upper()} ({len(inside)}):')
+                picked = inside
+            else:
+                out.append(f'NOTHING FROM THE TORN CALENDAR IS ON {label.upper()}. Say exactly "Nothing on '
+                           f'{label}." and then "Next up:" with the DISPLAY line(s) below.')
+                picked = picked[:2]
         for e in picked[:limit]:
             out.append(_event_line(e, now))
         shown = {(e.get('title') or '').lower() for e in picked[:limit]}

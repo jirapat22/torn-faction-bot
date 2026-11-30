@@ -12309,6 +12309,43 @@ def test_audit_30_11_followups_compare_and_short_wiki_prompt():
         assert 'RULES FOR RECORDS' not in seen['msgs'][0]['content'], q
     assert '—' not in wiki_prompt()
 
+def test_gym_requirements_events_window_and_private_part():
+    """30/11/2026: "best gym for strength?" was refused as battle stats and
+    the best-gym answer left out requirements; "what's on this week" listed
+    events 9+ days away; a top 10 question with an OC half dropped the
+    second half without a word (audit note items 4 and 5)."""
+    import asyncio, json, os, tempfile, time
+    from features.ask_ai import guard_question, STATS_REFUSAL, FactBook, answer_question
+    from features.torn_events import events_text, asked_window
+    assert guard_question('best gym for strength?', management=False, game=True) is None
+    assert guard_question('how much strength do i gain per train', management=False, game=True) is None
+    for q in ('what are my battle stats', 'how strong is spreadjam', 'whats my strength'):
+        assert guard_question(q, management=False) == STATS_REFUSAL, q
+    gym = open('features/wiki/gym.md').read()
+    assert 'Mr. Isoyamas 8.0 (needs George\'s unlocked' in gym and 'always give its requirement' in gym
+
+    now = 1796000000   # Friday 01/12/2026-ish: an event 9 days out is not "this week"
+    d = tempfile.mkdtemp()
+    cal = os.path.join(d, 'cal.json')
+    json.dump({'events': [{'title': 'Slash Wednesday', 'start': now + 9 * 86400, 'end': now + 10 * 86400,
+                           'description': 'Hospital times reduced by 75%.'}]}, open(cal, 'w'))
+    week = events_text('', path=cal, now=now, asked='what events are on this week?')
+    assert 'NOTHING FROM THE TORN CALENDAR IS ON THIS WEEK' in week and 'Slash Wednesday' in week, week
+    assert 'ON THIS MONTH (1)' in events_text('', path=cal, now=now, asked="what's on this month")
+    assert 'NOTHING' not in events_text('', path=cal, now=now, asked="what's coming up?")
+    assert asked_window('anything on tomorrow', now)[0] == 'tomorrow' and asked_window('slash wednesday', now) is None
+
+    fb = FactBook('data', roster={'1': {'name': 'Alphadog'}, '2': {'name': 'Bravoman'}})
+    fb.chain_log = {'chains': {'10': {'start': fb.now - 9000, 'end': fb.now - 8000, 'length': 150,
+                                      'hits': {'1': [100, 0], '2': [50, 0]}}}}
+    fb.asker, fb.management = ('2', 'Bravoman'), False
+
+    async def no_ai(*a, **k):
+        raise AssertionError('the AI must not be asked')
+    ans = asyncio.run(answer_question(None, 'is Alphadog on the chain top 10? and how many OCs has he done?', fb, [],
+                                      providers=[('x', no_ai)], management=False))
+    assert '**Alphadog** is #1' in ans.text and 'management only, so I\'ve left it out' in ans.text, ans.text
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12541,4 +12578,5 @@ if __name__ == '__main__':
     test_tw_status_uses_the_tracker_and_tw_advice_uses_the_checklist()
     test_gym_wiki_page_answers_gym_questions()
     test_audit_30_11_followups_compare_and_short_wiki_prompt()
+    test_gym_requirements_events_window_and_private_part()
     print('All smoke tests passed.')

@@ -1200,7 +1200,8 @@ class FactBook:
                 from features.torn_events import events_text, CALENDAR_FILE
                 self.found_any = True
                 return events_text(args.get('query', ''), path=os.path.join(self.data_dir, 'torn_calendar.json'),
-                                   now=self.now, tab_path=os.path.join(self.data_dir, 'discord_events.json'))
+                                   now=self.now, tab_path=os.path.join(self.data_dir, 'discord_events.json'),
+                                   asked=getattr(self, 'said', '') or '')
             from features.ask_live import LIVE_TOOL_NAMES
             if name in LIVE_TOOL_NAMES:
                 if self.live_tools is None:
@@ -2806,6 +2807,11 @@ def is_chain_top(question, any_topic=False):
     return bool(top and not WAR_TOP_NEG_RX.search(q))
 
 
+PRIVATE_PART_RX = re.compile(r"\bocs?\b|\bcrimes?\b|\bactiv\w*|\binactiv\w*|\bonline\b|\boffline\b|"
+                             r"\blast seen\b|\bstrikes?\b|\bnotices?\b|\btimezones?\b|\btrials?\b|\blazy\b|"
+                             r"\bhits? taken\b|\bhosp\w*\b|\boutside hits?\b", re.I)
+
+
 def public_top_answer(question, others, facts):
     """Lines for named others who are all on the public top 10 the
     question is about, or None (then the usual refusal)."""
@@ -2832,6 +2838,11 @@ def public_top_answer(question, others, facts):
         you = next((l for l in (card or '').split('\n') if l.startswith('🫵')), None)
         if you:
             lines.append(you)
+    # "Is X on the chain top 10? and how many OCs has he done?" (audit
+    # 30/11/2026): the second half was silently dropped. Say so plainly.
+    if PRIVATE_PART_RX.search(q):
+        lines.append("🔒 The rest of that (their OCs, activity, strikes, notices) is management only, so I've "
+                     "left it out.")
     return '\n'.join(lines) + '\n-# Only what the public top 10 shows. The rest of their records is management only.'
 
 
@@ -2924,6 +2935,10 @@ def first_person(question, name):
 STATS_RX = re.compile(r'\bbattle ?stats?\b|\bstat (?:estimate|spy)|\bffscouter\b|\b(?:strength|dexterity)\b|'
                       r'\btotal stats?\b|\bhow strong\b', re.I)
 XANAX_RX = re.compile(r'\bxan(?:ax|ny|nies)?s?\b|\brefills?\b', re.I)
+GYM_Q_RX = re.compile(r'\bgyms?\b|\btrain\w*\b|\bgains?\b|\bhappy jump\b|\bbalboas\b|\bisoyamas?\b|'
+                      r'\bgeorge\'?s\b|\bsports science\b|\bssl\b|\bfrontline\b', re.I)
+STATS_HARD_RX = re.compile(r'\bbattle ?stats?\b|\bstat (?:estimate|spy)|\bffscouter\b|\btotal stats?\b|\bhow strong\b|'
+                           r'\bmy (?:strength|dexterity)\b|\b(?:his|her|their)\b', re.I)
 STATS_REFUSAL = "I don't keep battle stats, boss 🤷 Not something I track."
 # "Best way to make money?" (audit 29/11/2026): the AI took 19s to say
 # "money-making strategies are not recorded", a dead end. Money stays out of
@@ -3033,7 +3048,11 @@ def guard_question(question, management=True, game=False):
     if not management and not game and JUDGE_RX.search(q):
         return MEMBER_REFUSAL
     if not DATA_WORDS.search(q):
-        if STATS_RX.search(q):
+        # "Best gym for strength?" is a gym question, not someone's battle
+        # stats (30/11/2026: it got "I don't keep battle stats"). Only the
+        # stat NAMES are let through, and only next to a gym/training word.
+        gym_q = GYM_Q_RX.search(q) and not STATS_HARD_RX.search(q)
+        if STATS_RX.search(q) and not gym_q:
             return STATS_REFUSAL
         if XANAX_RX.search(q):
             return XANAX_REFUSAL

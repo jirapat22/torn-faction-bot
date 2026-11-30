@@ -41,11 +41,12 @@ Gym: strength / speed / defense / dexterity gains, then estimated energy to unlo
 
 ## Best gym for one stat (which gym is better, best gym for defense, strength, speed, dexterity)
 Compare the bars for the stat you train, not the gym's level: a newer gym can be worse for one stat. Defense: Racing Fitness 4.8 is lower than Anabolic Anomalies 5.2, Complete Cardio is 5.5. A higher number for your stat means more gain from the same energy and happy.
-Highest gains for each stat (from the tables on this page). Standard gyms first, then specialist gyms, which need their requirements met:
-- Defense: George's 7.3 (Last Round and The Edge 7.0, Cha Cha's 6.8). Specialist: Balboas 7.5, Mr. Isoyamas 8.0, The Sports Science Lab 9.0.
-- Dexterity: George's 7.3 (Cha Cha's 7.0). Specialist: Balboas 7.5, Elites 8.0, The Sports Science Lab 9.0.
-- Strength: George's 7.3 (Atlas 7.0). Specialist: Frontline Fitness 7.5, Gym 3000 8.0, The Sports Science Lab 9.0.
-- Speed: George's 7.3 (The Edge 7.0). Specialist: Frontline Fitness 7.5, Total Rebound 8.0, The Sports Science Lab 9.0.
+Highest gains for each stat (from the tables on this page). Standard gyms are unlocked by training (gym EXP) and buying the membership; specialist gyms ALSO need their requirement met, or you can't use them:
+- Defense: George's 7.3 (Last Round and The Edge 7.0, Cha Cha's 6.8). Specialist: Balboas 7.5 (needs Cha Cha's unlocked and defense + dexterity 25% higher than strength + speed), Mr. Isoyamas 8.0 (needs George's unlocked and defense 25% higher than your second highest stat), The Sports Science Lab 9.0 (needs Last Round unlocked and a lifetime limit on certain drugs taken).
+- Dexterity: George's 7.3 (Cha Cha's 7.0). Specialist: Balboas 7.5 (needs Cha Cha's unlocked and defense + dexterity 25% higher than strength + speed), Elites 8.0 (needs George's unlocked and dexterity 25% higher than your second highest stat), The Sports Science Lab 9.0 (needs Last Round unlocked and a lifetime limit on certain drugs taken).
+- Strength: George's 7.3 (Atlas 7.0). Specialist: Frontline Fitness 7.5 (needs Cha Cha's unlocked and strength + speed 25% higher than dexterity + defense), Gym 3000 8.0 (needs George's unlocked and strength 25% higher than your second highest stat), The Sports Science Lab 9.0 (needs Last Round unlocked and a lifetime limit on certain drugs taken).
+- Speed: George's 7.3 (The Edge 7.0). Specialist: Frontline Fitness 7.5 (needs Cha Cha's unlocked and strength + speed 25% higher than dexterity + defense), Total Rebound 8.0 (needs George's unlocked and speed 25% higher than your second highest stat), The Sports Science Lab 9.0 (needs Last Round unlocked and a lifetime limit on certain drugs taken).
+When saying which gym is best, always give its requirement too, and the best standard gym for people who don't meet it.
 Fight Club gives 10.0 in every stat but is invite only.
 
 ## Specialist gyms and requirements
