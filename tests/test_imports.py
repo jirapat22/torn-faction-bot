@@ -8409,12 +8409,14 @@ def test_ask_ai_audit_fixes_chat_numbers_war_order_and_groq_hiccups():
     except a.NotCapable:
         pass
 
-    # Cerebras and Gemini: same code path, skipped instantly with no key, in
-    # the chain after Groq's big model and before its small one.
-    assert [n for n, _ in a.PROVIDERS] == ['Groq', 'Cerebras', 'OpenRouter', 'Gemini', 'Mistral', 'NVIDIA',
+    # The backups: same code path, skipped instantly with no key, in the
+    # chain after Groq's big model and before its small one. (The keyless
+    # Cerebras row was removed 30/11/2026: Cerebras went paid.)
+    assert [n for n, _ in a.PROVIDERS] == ['Groq', 'OpenRouter', 'Gemini', 'Mistral', 'NVIDIA',
                                           'Gemini lite', 'Groq small', 'local AI']
+    assert 'Cerebras' not in a.CLOUD
     # Mistral and OpenRouter (free backups, Pat 24/11/2026): skipped
-    # instantly while no key is set, like Cerebras
+    # instantly while no key is set
     for key, fn in (('MISTRAL_API_KEY', a._ask_mistral), ('OPENROUTER_API_KEY', a._ask_openrouter),
                     ('NVIDIA_API_KEY', a._ask_nvidia)):
         saved_k = os.environ.pop(key, None)
@@ -8426,15 +8428,6 @@ def test_ask_ai_audit_fixes_chat_numbers_war_order_and_groq_hiccups():
         finally:
             if saved_k is not None:
                 os.environ[key] = saved_k
-    saved = os.environ.pop('CEREBRAS_API_KEY', None)
-    try:
-        asyncio.run(a._ask_cerebras(Session([]), [], fb, []))
-        assert False, 'no key must raise NotCapable'
-    except a.NotCapable as e:
-        assert 'no Cerebras key' in str(e)
-    finally:
-        if saved:
-            os.environ['CEREBRAS_API_KEY'] = saved
     os.environ['GEMINI_API_KEY'] = os.environ.get('GEMINI_API_KEY') or 'test-not-a-real-key'
     text, _ = asyncio.run(a._ask_gemini(Session([Resp(200, ok)]), [], fb, []))
     assert text == 'Yo!'

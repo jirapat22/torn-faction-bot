@@ -1582,11 +1582,10 @@ async def _ask_local(session, messages, facts, used):
 # Free cloud AIs that speak the same "OpenAI-style" API, so one function
 # serves them all: (url, key setting, default model). Pat added Cerebras and
 # Gemini on 07/11/2026 after Groq's 200,000 tokens/day per model ran out.
+# Cerebras went paid and its key was never set again, so its row was removed
+# on 30/11/2026 (it was skipped every time anyway).
 CLOUD = {
     'Groq': ('https://api.groq.com/openai/v1/chat/completions', 'GROQ_API_KEY', GROQ_MODEL),
-    # Same gpt-oss-120b model as Groq, a separate (bigger) free allowance.
-    'Cerebras': ('https://api.cerebras.ai/v1/chat/completions', 'CEREBRAS_API_KEY',
-                 os.getenv('CEREBRAS_MODEL', 'gpt-oss-120b')),
     # gemini-2.5-flash is closed to new accounts; the newest Flash models were
     # answering "high demand" 503s when tested (07/11/2026). 3.5 Flash worked,
     # with tool calls; Flash-Lite is a separate free allowance and very fast.
@@ -1739,10 +1738,6 @@ async def _ask_groq_big(session, messages, facts, used):
     return await _ask_groq(session, messages, facts, used, max_wait=5)
 
 
-async def _ask_cerebras(session, messages, facts, used):
-    return await _ask_groq(session, messages, facts, used, max_wait=15, provider='Cerebras')
-
-
 async def _ask_gemini(session, messages, facts, used):
     return await _ask_groq(session, messages, facts, used, max_wait=15, provider='Gemini')
 
@@ -1770,7 +1765,7 @@ async def _ask_gemini_lite(session, messages, facts, used):
 # after ~18s each, while OpenRouter answered right in 7-13s (24/11/2026).
 # NVIDIA last of the big ones (right, but once 52s). Mistral answers 429 at
 # once until its free plan is on, so its place costs nothing.
-PROVIDERS = [('Groq', _ask_groq_big), ('Cerebras', _ask_cerebras), ('OpenRouter', _ask_openrouter),
+PROVIDERS = [('Groq', _ask_groq_big), ('OpenRouter', _ask_openrouter),
              ('Gemini', _ask_gemini), ('Mistral', _ask_mistral), ('NVIDIA', _ask_nvidia),
              ('Gemini lite', _ask_gemini_lite), ('Groq small', _ask_groq_small), ('local AI', _ask_local)]
 # Up to a minute: measured, the Mac's AI takes 40-90s AND is weaker (it once
