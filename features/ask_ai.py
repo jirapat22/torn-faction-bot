@@ -1700,24 +1700,30 @@ async def _ask_groq(session, messages, facts, used, model=None, max_wait=None, p
             if not text:
                 raise NotCapable(f'{provider} gave an empty answer')
             return text, msgs
-        msgs.append({'role': 'assistant', 'content': msg.get('content') or '', 'tool_calls': calls})
-        for c in calls:
-            fn = c.get('function') or {}
-            name = fn.get('name', '')
-            try:
-                args = json.loads(fn.get('arguments') or '{}')
-            except (ValueError, TypeError):
-                args = {}
-            if not isinstance(args, dict):
-                args = {}
-            result = facts.run(name, args)
-            if inspect.isawaitable(result):
-                result = await result
-            used.append((name, args, result))
-            msgs.append({'role': 'tool', 'tool_call_id': c.get('id', ''), 'content': result})
+        await _run_tool_calls(msg, calls, msgs, facts, used)
         if facts.final:
             return facts.final, msgs
     raise NotCapable(f'{provider} kept calling tools without answering')
+
+
+async def _run_tool_calls(msg, calls, msgs, facts, used):
+    """Run the tools an OpenAI-style reply asked for and add the results to
+    the conversation (shared by the direct cloud path and the aigw path)."""
+    msgs.append({'role': 'assistant', 'content': msg.get('content') or '', 'tool_calls': calls})
+    for c in calls:
+        fn = c.get('function') or {}
+        name = fn.get('name', '')
+        try:
+            args = json.loads(fn.get('arguments') or '{}')
+        except (ValueError, TypeError):
+            args = {}
+        if not isinstance(args, dict):
+            args = {}
+        result = facts.run(name, args)
+        if inspect.isawaitable(result):
+            result = await result
+        used.append((name, args, result))
+        msgs.append({'role': 'tool', 'tool_call_id': c.get('id', ''), 'content': result})
 
 
 # Groq first: measured 1.2s vs 40s for the Mac's AI on the same question
@@ -1758,6 +1764,67 @@ async def _ask_gemini_lite(session, messages, facts, used):
     return await _ask_groq(session, messages, facts, used, max_wait=15, provider='Gemini lite')
 
 
+# The Mac's shared AI gateway (aigw, Pat 30/11/2026): every app now asks it
+# first, so the cloud keys, usage stats and rate-limit handling live in one
+# place. Over aigw's /v1/chat ApexPunk gets the SAME models it used directly
+# (Groq gpt-oss-120b, then Gemini 3.5 Flash) with its own tools, temperature
+# and "think longer" setting; aigw only carries each round, the bot still
+# runs its tools itself. Think of aigw as a switchboard: same people on the
+# other end, one shared phone line.
+# Never slower than before: AIGW_URL unset = skipped instantly; aigw down,
+# erroring or out of time = the bot's own chain below carries on as it
+# always did, and aigw is skipped for AIGW_COOLDOWN_S so a busy burst pays
+# for a failure only once. Each provider inside aigw waits at most
+# BACKUP_TIMEOUT_S (the slowest real Groq answer was 13s, 24-30/11/2026).
+AIGW_URL = os.getenv('AIGW_URL', '').rstrip('/')
+AIGW_ROUND_S = 2 * BACKUP_TIMEOUT_S + 5   # Groq + Gemini inside aigw, plus a little slack
+AIGW_COOLDOWN_S = 120
+_aigw_skip_until = 0.0
+
+
+async def _ask_aigw(session, messages, facts, used):
+    global _aigw_skip_until
+    if not AIGW_URL:
+        raise NotCapable('aigw not configured')
+    if time.monotonic() < _aigw_skip_until:
+        raise NotCapable('aigw skipped (failed a moment ago)')
+    key = os.getenv('AIGW_KEY', '')
+    headers = {'Authorization': f'Bearer {key}'} if key else {}
+    msgs = list(messages)
+    for _ in range(MAX_ROUNDS):
+        body = {'app': 'apexpunk', 'messages': msgs, 'tools': getattr(facts, 'tool_specs', TOOL_SPECS),
+                'tool_choice': 'auto', 'temperature': 0.2, 'timeout_s': BACKUP_TIMEOUT_S}
+        effort = getattr(facts, 'reasoning', None)
+        if effort:
+            body['reasoning_effort'] = effort
+        try:
+            async with session.post(f'{AIGW_URL}/v1/chat', headers=headers, json=body,
+                                    timeout=aiohttp.ClientTimeout(total=AIGW_ROUND_S)) as r:
+                if r.status != 200:
+                    # 502 = Groq and Gemini both failed behind aigw (busy or down)
+                    raise NotCapable(f'aigw {r.status}')
+                data = await r.json()
+            msg = data['message']
+            calls = msg.get('tool_calls') or []
+        except NotCapable:
+            _aigw_skip_until = time.monotonic() + AIGW_COOLDOWN_S
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            _aigw_skip_until = time.monotonic() + AIGW_COOLDOWN_S
+            raise NotCapable(f'aigw unreachable: {type(e).__name__}')
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError) as e:
+            raise NotCapable(f'aigw sent an odd reply ({type(e).__name__})')
+        if not calls:
+            text = (msg.get('content') or '').strip()
+            if not text:
+                raise NotCapable('aigw gave an empty answer')
+            return text, msgs
+        await _run_tool_calls(msg, calls, msgs, facts, used)
+        if facts.final:
+            return facts.final, msgs
+    raise NotCapable('aigw kept calling tools without answering')
+
+
 # Big, capable models first (each with its own free allowance), then Groq's
 # small model, then the Mac (chat only; it never words records). A provider
 # with no key set is skipped instantly.
@@ -1765,7 +1832,7 @@ async def _ask_gemini_lite(session, messages, facts, used):
 # after ~18s each, while OpenRouter answered right in 7-13s (24/11/2026).
 # NVIDIA last of the big ones (right, but once 52s). Mistral answers 429 at
 # once until its free plan is on, so its place costs nothing.
-PROVIDERS = [('Groq', _ask_groq_big), ('OpenRouter', _ask_openrouter),
+PROVIDERS = [('aigw', _ask_aigw), ('Groq', _ask_groq_big), ('OpenRouter', _ask_openrouter),
              ('Gemini', _ask_gemini), ('Mistral', _ask_mistral), ('NVIDIA', _ask_nvidia),
              ('Gemini lite', _ask_gemini_lite), ('Groq small', _ask_groq_small), ('local AI', _ask_local)]
 # Up to a minute: measured, the Mac's AI takes 40-90s AND is weaker (it once

@@ -8412,7 +8412,7 @@ def test_ask_ai_audit_fixes_chat_numbers_war_order_and_groq_hiccups():
     # The backups: same code path, skipped instantly with no key, in the
     # chain after Groq's big model and before its small one. (The keyless
     # Cerebras row was removed 30/11/2026: Cerebras went paid.)
-    assert [n for n, _ in a.PROVIDERS] == ['Groq', 'OpenRouter', 'Gemini', 'Mistral', 'NVIDIA',
+    assert [n for n, _ in a.PROVIDERS] == ['aigw', 'Groq', 'OpenRouter', 'Gemini', 'Mistral', 'NVIDIA',
                                           'Gemini lite', 'Groq small', 'local AI']
     assert 'Cerebras' not in a.CLOUD
     # Mistral and OpenRouter (free backups, Pat 24/11/2026): skipped
@@ -8431,6 +8431,120 @@ def test_ask_ai_audit_fixes_chat_numbers_war_order_and_groq_hiccups():
     os.environ['GEMINI_API_KEY'] = os.environ.get('GEMINI_API_KEY') or 'test-not-a-real-key'
     text, _ = asyncio.run(a._ask_gemini(Session([Resp(200, ok)]), [], fb, []))
     assert text == 'Yo!'
+
+
+def test_ask_aigw_first_with_the_own_chain_behind():
+    """
+    Chat asks the Mac's shared AI gateway (aigw) first (30/11/2026), with the
+    bot's own tools, temperature and "think longer" setting; a failure or an
+    unset AIGW_URL hands over to the bot's own chain at once, and a failed
+    aigw is skipped for a while so a busy burst only pays for it once.
+    """
+    import asyncio
+    from features import ask_ai as a
+
+    class Resp:
+        def __init__(self, status, body):
+            self.status, self.body = status, body
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *exc):
+            return False
+        async def json(self):
+            return self.body
+
+    class Session:
+        def __init__(self, replies):
+            self.replies, self.sent = list(replies), []
+        def post(self, url, **kw):
+            self.sent.append((url, kw))
+            reply = self.replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+    class Facts:
+        reasoning, final = 'high', None
+        tool_specs = [{'type': 'function', 'function': {'name': 'war_report'}}]
+        def __init__(self):
+            self.ran = []
+        def run(self, name, args):
+            self.ran.append((name, args))
+            return 'WAR 9 vs Foes: 120 hits'
+
+    saved = (a.AIGW_URL, a._aigw_skip_until, os.environ.get('AIGW_KEY'))
+    try:
+        # Not switched on: skipped instantly, nothing sent.
+        a.AIGW_URL, a._aigw_skip_until = '', 0.0
+        s = Session([])
+        try:
+            asyncio.run(a._ask_aigw(s, [], Facts(), []))
+            assert False, 'no AIGW_URL must raise NotCapable'
+        except a.NotCapable as e:
+            assert 'not configured' in str(e)
+        assert s.sent == []
+
+        # A tool round, then the answer: tools run in the bot, settings carried over.
+        a.AIGW_URL = 'http://aigw:3000'
+        os.environ['AIGW_KEY'] = 'test-gw-key'
+        call = {'role': 'assistant', 'content': '', 'tool_calls': [
+            {'id': 'c1', 'type': 'function', 'function': {'name': 'war_report', 'arguments': '{"which": "latest"}'}}]}
+        s = Session([Resp(200, {'message': call, 'provider': 'Groq'}),
+                     Resp(200, {'message': {'role': 'assistant', 'content': '120 hits, legends.'}, 'provider': 'Groq'})])
+        f, used = Facts(), []
+        text, msgs = asyncio.run(a._ask_aigw(s, [{'role': 'user', 'content': 'war hits?'}], f, used))
+        assert text == '120 hits, legends.'
+        assert f.ran == [('war_report', {'which': 'latest'})] and used[0][0] == 'war_report'
+        url, kw = s.sent[0]
+        assert url == 'http://aigw:3000/v1/chat'
+        assert kw['headers'] == {'Authorization': 'Bearer test-gw-key'}
+        body = kw['json']
+        assert body['app'] == 'apexpunk' and body['reasoning_effort'] == 'high'
+        assert body['timeout_s'] == a.BACKUP_TIMEOUT_S and body['temperature'] == 0.2
+        assert body['tools'] == Facts.tool_specs and body['tool_choice'] == 'auto'
+        second = s.sent[1][1]['json']['messages']
+        assert second[-1] == {'role': 'tool', 'tool_call_id': 'c1', 'content': 'WAR 9 vs Foes: 120 hits'}
+
+        # Groq and Gemini both failed behind aigw (502): hand over, then skip aigw for a while.
+        s = Session([Resp(502, {'error': 'all providers failed'})])
+        try:
+            asyncio.run(a._ask_aigw(s, [], Facts(), []))
+            assert False, 'a 502 must raise NotCapable'
+        except a.NotCapable as e:
+            assert '502' in str(e)
+        s2 = Session([])
+        try:
+            asyncio.run(a._ask_aigw(s2, [], Facts(), []))
+            assert False, 'a just-failed aigw must be skipped'
+        except a.NotCapable as e:
+            assert 'skipped' in str(e)
+        assert s2.sent == []
+
+        # aigw down (container restarting): same hand-over.
+        a._aigw_skip_until = 0.0
+        s = Session([a.aiohttp.ClientConnectionError('refused')])
+        try:
+            asyncio.run(a._ask_aigw(s, [], Facts(), []))
+            assert False, 'unreachable aigw must raise NotCapable'
+        except a.NotCapable as e:
+            assert 'unreachable' in str(e)
+        assert a._aigw_skip_until > 0
+
+        # An odd reply costs aigw only this question (no cooldown).
+        a._aigw_skip_until = 0.0
+        s = Session([Resp(200, {'nope': 1})])
+        try:
+            asyncio.run(a._ask_aigw(s, [], Facts(), []))
+            assert False, 'an odd reply must raise NotCapable'
+        except a.NotCapable as e:
+            assert 'odd reply' in str(e)
+        assert a._aigw_skip_until == 0.0
+    finally:
+        a.AIGW_URL, a._aigw_skip_until = saved[0], saved[1]
+        if saved[2] is None:
+            os.environ.pop('AIGW_KEY', None)
+        else:
+            os.environ['AIGW_KEY'] = saved[2]
 
 
 def test_rules_sync_renders_posts_and_live_copy_wins():
@@ -12510,6 +12624,7 @@ if __name__ == '__main__':
     test_chain_log_slims_reports_and_summarises_members()
     test_ask_ai_quotes_rules_from_the_rulebook_copy()
     test_ask_ai_audit_fixes_chat_numbers_war_order_and_groq_hiccups()
+    test_ask_aigw_first_with_the_own_chain_behind()
     test_rules_sync_renders_posts_and_live_copy_wins()
     test_rules_posts_links_publish_and_takeover()
     test_ask_ai_knows_who_is_not_in_discord()
