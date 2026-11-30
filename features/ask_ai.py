@@ -2315,7 +2315,7 @@ MECH_RX = re.compile(r"\bhow (?:does|do|is|are)\b[^?\n]*\bwork|\bhow (?:do|does|
                      r"\bwhat (?:is|are|does|do)\b|\bwhat'?s\b|\bexplain\b|\btell me about\b|\bhow to\b|"
                      r"\bwhat (?:items?|tools?|roles?|level|happens)\b|\bwhich\b|\bwhen (?:does|do|is|are)\b|"
                      r"\bdoes\b[^?\n]*\bcount\b|^\s*why\b|\bcan (?:i|you|a|an|people|someone)\b|\bis it\b|"
-                     r"\bmeaning of\b|\bstand for\b", re.I)
+                     r"\bmeaning of\b|\bstand for\b|\bbest\b[^?\n]{0,20}\bgyms?\b|\bgyms?\b[^?\n]{0,15}\bbest\b", re.I)
 # Anything pointing at OUR faction, a moment in time, or a result is a
 # records question, never a wiki one ("what's the chain at?", "what is our
 # war score?").
@@ -2380,6 +2380,17 @@ def advice_guide(question, facts):
     # An advice question wants the page's tips section first, when it has one.
     tips = [f for f in found if re.search(r'\btips\b|\bchecklist\b', f.split(';', 1)[0], re.I)]
     return (tips + [f for f in found if f not in tips])[:2]
+
+
+def events_head(ftext):
+    """The line above an events answer for an asked window ("this week"),
+    from the torn_events tool text: "Nothing on this week 🤷 Next up:" or
+    "On this week:", else ''."""
+    empty = re.search(r'NOTHING FROM THE TORN CALENDAR IS ON ([A-Z ]+)\.', ftext or '')
+    inside = re.search(r'^ON ([A-Z ]+) \(\d+\):', ftext or '', re.M)
+    if empty:
+        return f'Nothing on {empty.group(1).lower()} 🤷 Next up:\n'
+    return f'On {inside.group(1).lower()}:\n' if inside else ''
 
 
 def wiki_quote(question, sections):
@@ -3963,9 +3974,12 @@ async def _answer_question(session, question, facts, history=None, earlier_facts
             body = '\n'.join(r for _, _, r in used).replace('CHAIN RIGHT NOW (same as /chain):\n', '')
             return Answer('Checked Torn just now 👀\n\n' + body, pname, _facts_text(used), True, took())
         if tools == {'torn_events'}:
-            displays = [l.split('DISPLAY: ', 1)[1] for l in _facts_text(used).split('\n') if 'DISPLAY: ' in l]
+            ftext = _facts_text(used)
+            displays = [l.split('DISPLAY: ', 1)[1] for l in ftext.split('\n') if 'DISPLAY: ' in l]
             if displays:
-                return Answer('\n'.join(displays), pname, _facts_text(used), True, took())
+                # The asked window, said by the bot (audit 30/11/2026: told to
+                # say "Nothing on this week", the AI listed 9-days-away events).
+                return Answer(events_head(ftext) + '\n'.join(displays), pname, ftext, True, took())
 
         # 3. A records answer from the BACKUP AI is not used: twice measured
         #    quoting a real number from the wrong row (the wrong war; another

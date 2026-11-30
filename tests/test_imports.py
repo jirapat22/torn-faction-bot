@@ -12334,6 +12334,10 @@ def test_gym_requirements_events_window_and_private_part():
     assert 'ON THIS MONTH (1)' in events_text('', path=cal, now=now, asked="what's on this month")
     assert 'NOTHING' not in events_text('', path=cal, now=now, asked="what's coming up?")
     assert asked_window('anything on tomorrow', now)[0] == 'tomorrow' and asked_window('slash wednesday', now) is None
+    from features.ask_ai import events_head, FactBook as _FB, mechanics_sections
+    assert events_head(week) == 'Nothing on this week 🤷 Next up:\n', events_head(week)
+    assert events_head(events_text('', path=cal, now=now, asked="what's on this month")) == 'On this month:\n'
+    assert 'Best gym for one stat' in str(mechanics_sections('best gym for strength?', _FB('data', roster={}))[:1])
 
     fb = FactBook('data', roster={'1': {'name': 'Alphadog'}, '2': {'name': 'Bravoman'}})
     fb.chain_log = {'chains': {'10': {'start': fb.now - 9000, 'end': fb.now - 8000, 'length': 150,
