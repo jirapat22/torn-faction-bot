@@ -12536,6 +12536,19 @@ def test_energy_racket_travel_outside_hit_pages():
         text = open(f'features/wiki/{page}.md').read()
         assert '$' not in text and 'xanax' not in text.lower() and '\u2014' not in text, page
 
+def test_property_education_merits_pages():
+    """Pat pasted Properties, Education and Merits (01/12/2026). Each answers
+    its own questions; no prices, upkeep amounts, vault talk or Xanax."""
+    from features.ask_ai import FactBook, mechanics_sections
+    fb = FactBook('data', roster={})
+    for q, sec in (('how does leasing work?', 'Leasing'), ('what does a pool do?', 'Property'),
+                   ('how do i make education faster?', 'Making education faster'),
+                   ('how much does a merit reset cost?', 'Merit resets'), ('what does stealth merit do?', 'Other merit')):
+        assert sec in str(mechanics_sections(q, fb)[:2]), q
+    for page in ('property', 'education', 'merits'):
+        text = open(f'features/wiki/{page}.md').read()
+        assert '$' not in text and 'xanax' not in text.lower() and 'vault' not in text.lower() and '\u2014' not in text, page
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12773,4 +12786,5 @@ if __name__ == '__main__':
     test_attack_wiki_page_answers_attack_questions()
     test_happy_and_faction_wiki_pages()
     test_energy_racket_travel_outside_hit_pages()
+    test_property_education_merits_pages()
     print('All smoke tests passed.')
