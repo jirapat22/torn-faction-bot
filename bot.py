@@ -346,8 +346,8 @@ async def on_ready():
         await setup_stakeout_commands(bot, stakeout_manager, enemy_group)
         # "👀 Watch all" on the war's stakeout suggestions (features/stakeout_suggest.py).
         bot.stakeout_manager = stakeout_manager
-        from features.stakeout_suggest import WatchAllView
-        bot.add_view(WatchAllView(stakeout_manager))
+        from features.stakeout_suggest import ScoutView
+        bot.add_view(ScoutView(stakeout_manager))
 
         # Register the fully-assembled /enemy group (watchlist + stakeout)
         bot.tree.add_command(enemy_group)

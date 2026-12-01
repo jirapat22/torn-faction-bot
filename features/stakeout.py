@@ -45,8 +45,15 @@ STATUS_TRAVELING = 'traveling'
 STATUS_JAIL = 'jail'
 STATUS_UNKNOWN = 'unknown'
 
-# Max history records per target (48h at 15min intervals = 192, keep some buffer)
-MAX_HISTORY_RECORDS = 250
+# Max history records per target, at one every 15 minutes. 700 = about 7
+# days: a war is declared up to ~4 days before it starts (17/11 -> 21/11/2026)
+# and the pre-war scouting report wants all of it (was 250, ~2.5 days).
+MAX_HISTORY_RECORDS = 700
+# A stakeout started by hand runs at most 48h; one started from a war's
+# suggestion card runs until that war starts (features/stakeout_suggest.py),
+# so it may go longer, up to a week.
+MAX_HOURS_MANUAL = 48
+MAX_HOURS_WAR = 168
 
 # Timezone offsets for estimation (UTC offset in hours)
 TIMEZONE_NAMES = {
@@ -143,7 +150,8 @@ class StakeoutManager:
         if expired or stale_history:
             await self.save_data()
 
-    async def add_stakeout(self, torn_id: str, duration_hours: int = 24, added_by: int = None) -> tuple:
+    async def add_stakeout(self, torn_id: str, duration_hours: int = 24, added_by: int = None,
+                           max_hours: int = MAX_HOURS_MANUAL) -> tuple:
         """
         Add a new stakeout target
 
@@ -166,7 +174,7 @@ class StakeoutManager:
             return False, 'This player is already being watched.', None
 
         # Validate duration
-        duration_hours = min(max(duration_hours, 1), 48)
+        duration_hours = min(max(duration_hours, 1), max_hours)
 
         # Fetch player info to validate ID and get name
         player_data = await self._fetch_player_status(torn_id)
@@ -371,6 +379,9 @@ class StakeoutManager:
             'weekday': now.weekday(),  # 0=Monday, 6=Sunday
             'status': status,
             'extra': extra,
+            # Kept on the record so a report still has the name after the
+            # stakeout itself has ended (the pre-war report reads old ones).
+            'name': self.stakeouts[torn_id].get('name'),
             'attackable': status in [STATUS_ONLINE, STATUS_OFFLINE, STATUS_IDLE]  # Not hospital/jail/traveling
         }
 
@@ -431,7 +442,7 @@ class StakeoutManager:
             return None
 
         config = self.stakeouts.get(torn_id, {})
-        name = config.get('name', torn_id)
+        name = config.get('name') or next((r.get('name') for r in reversed(history) if r.get('name')), torn_id)
 
         # Hourly counts - only online vs offline matter for coordination decisions
         hourly_online = defaultdict(int)

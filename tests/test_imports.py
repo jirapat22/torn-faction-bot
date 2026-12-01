@@ -6061,7 +6061,7 @@ def test_stakeout_suggestions_rank_by_danger_to_us_not_in_the_abstract():
 
     # --- the embed hands over runnable commands, and is silent when empty ---
     e = build_embed(picks, 'Enemy Faction', has_ff=True)
-    assert '/enemy stakeout add torn_id:4' in e.description, e.description
+    assert 'Watch all' in e.description and 'pick some' in e.description, e.description   # buttons, not typed commands (01/12/2026)
     assert 'Biggest' in e.description
     assert build_embed([], 'Enemy Faction', has_ff=True) is None
 
@@ -12616,7 +12616,7 @@ def test_war_pings_in_text_and_stakeout_watch_all():
     class Mgr:
         def __init__(self):
             self.added = []
-        async def add_stakeout(self, tid, hours, by):
+        async def add_stakeout(self, tid, hours, by, max_hours=48):
             self.added.append((tid, hours))
             return (tid != '222', 'already watched', 'Big' if tid == '111' else None)
 
@@ -12663,8 +12663,38 @@ def test_war_pings_in_text_and_stakeout_watch_all():
         assert sink == ['Management only.'] and not mgr.added, sink
         sink.clear()
         await view.watch_all.callback(inter(True, sink))
-        assert mgr.added == [('111', 48), ('222', 48)] and 'Now watching **1**' in sink[0] and 'Skipped' in sink[0], sink
+        assert mgr.added == [('111', 48), ('222', 48)] and 'started watching **Big**' in sink[0] and 'Skipped' in sink[0], sink
     asyncio.run(run())
+
+def test_scouting_watch_length_pick_and_report():
+    """Pat, 01/12/2026: watch all OR individual enemies, and show what the
+    stakeouts learned (timezone, sleep, online hours) before the war."""
+    from features.stakeout_suggest import watch_hours, best_hit_window, report_embed, ScoutView, build_embed
+    from features.stakeout import StakeoutManager, MAX_HISTORY_RECORDS
+    now = 1_800_000_000
+    assert watch_hours(None) == 48
+    assert watch_hours(now + 4 * 86400, now) == 102       # until the war plus 6h
+    assert watch_hours(now + 30 * 86400, now) == 168 and watch_hours(now + 3600, now) == 24
+    assert MAX_HISTORY_RECORDS >= 600
+    e = build_embed([('111', 'Big', 90, 5, 'AVOID')], 'Foes', True, war_start=now)
+    assert e.footer.text == f'starts {now}'
+    v = ScoutView(None, [('111', 'Big', 90, 5, 'AVOID'), ('222', 'Mid', 80, 4, 'CAUTION')])
+    assert [o.value for o in v.pick.options] == ['111', '222'] and v.pick.max_values == 2
+    # Two enemies: one sleeps 20-04 TCT, one 22-06; both offline around 22-04.
+    m = StakeoutManager.__new__(StakeoutManager)
+    m.stakeouts, m.history = {}, {}
+    start = 1_799_971_200
+    for tid, name, asleep in (('111', 'Big', range(20, 28)), ('222', 'Mid', range(22, 30))):
+        off = {h % 24 for h in asleep}
+        m.history[tid] = [{'timestamp': start + i * 900, 'hour': (i // 4) % 24, 'weekday': 0, 'name': name,
+                           'status': 'offline' if (i // 4) % 24 in off else 'online'} for i in range(4 * 72)]
+    reps = [m.generate_report('111'), m.generate_report('222')]
+    s, e2, n = best_hit_window(reps)
+    assert n == 2 and s in (22, 23, 0, 1), (s, e2, n)
+    emb = report_embed(m, ['111', '222', '333'], 'Foes')
+    assert 'Best time to hit them' in emb.description and 'of 3 suggested' in emb.description, emb.description
+    assert len(emb.fields) == 2 and emb.fields[0].name == 'Big [111]' and 'Usually off' in emb.fields[0].value
+    assert report_embed(m, ['999'], 'Foes') is None
 
 if __name__ == '__main__':
     test_faction_facts_from_pat()
@@ -12907,4 +12937,5 @@ if __name__ == '__main__':
     test_jail_company_crimes_pages()
     test_availability_results_and_chaser_post()
     test_war_pings_in_text_and_stakeout_watch_all()
+    test_scouting_watch_length_pick_and_report()
     print('All smoke tests passed.')

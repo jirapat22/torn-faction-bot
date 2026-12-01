@@ -109,6 +109,8 @@ REVIVE_CHECK_CHECKPOINTS = (6 * 3600,)
 # chase at 48h would ping people about a poll posted that same minute.
 POLL_CHASE_CHECKPOINTS = (36 * 3600, 26 * 3600)
 
+SCOUT_REPORT_SECONDS = 3 * 3600   # the pre-war scouting report (features/stakeout_suggest.py)
+
 TURTLE_WINDOW_SECONDS = _TURTLE_WINDOW_MINUTES * 60
 TURTLE_HIT_THRESHOLD = _TURTLE_HIT_THRESHOLD
 TURTLE_COOLDOWN_SECONDS = 3600
@@ -2914,6 +2916,20 @@ class WarTracker:
             except Exception as e:
                 logger.error(f'Poll chase failed for war {war_id}: {e}')
 
+        # The scouting report: what the stakeouts learned about the enemies
+        # on the war's suggestion card (Pat, 01/12/2026: "show the results
+        # before the war starts"). Once, 3h out; nothing watched = nothing posted.
+        scout_key = f'scout:{war_id}'
+        if remaining <= SCOUT_REPORT_SECONDS and not self.revive_checks.get(scout_key):
+            try:
+                from features.stakeout_suggest import post_scout_report
+                posted = await post_scout_report(self.bot, war_id)
+                logger.info(f'Scouting report for war {war_id}: {"posted" if posted else "nothing to report"}')
+            except Exception as e:
+                logger.error(f'Scouting report failed for war {war_id}: {e}')
+            self.revive_checks[scout_key] = [SCOUT_REPORT_SECONDS]
+            await self.save_revive_checks()
+
         done = set(self.revive_checks.get(war_id, []))
         passed = [c for c in REVIVE_CHECK_CHECKPOINTS
                   if remaining <= c and c not in done]
@@ -3010,7 +3026,7 @@ class WarTracker:
                 where = STAKEOUT_CHANNEL_ID or WAR_MANAGEMENT_CHANNEL_ID
                 if enemy_fid and where:
                     await post_suggestions(
-                        self.bot, where, enemy_fid, enemy_name)
+                        self.bot, where, enemy_fid, enemy_name, war_id=war_id_str, war_start=start)
             except Exception as e:
                 logger.error(f'Stakeout suggestions failed: {e}')
 

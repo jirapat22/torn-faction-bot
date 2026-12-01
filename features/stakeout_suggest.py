@@ -18,11 +18,14 @@ the war board can never disagree about the same enemy.
 """
 
 import logging
+import math
+import os
 import re
+import time
 
 import discord
 
-from utils.helpers import create_embed
+from utils.helpers import create_embed, load_json, save_json, plural
 from config import EMBED_COLOR_WARNING
 
 logger = logging.getLogger(__name__)
@@ -72,8 +75,10 @@ def pick_targets(enemy_members, own_members, ff_data, has_ff,
     return rows[:limit]
 
 
-def build_embed(targets, enemy_label, has_ff):
-    """Render the suggestions. Returns None when there is nothing to say."""
+def build_embed(targets, enemy_label, has_ff, war_start=None):
+    """Render the suggestions. Returns None when there is nothing to say.
+    The footer carries the war's start time ("starts 1795273200") so the
+    buttons can still work out how long to watch after a restart."""
     if not targets:
         return None
 
@@ -82,25 +87,28 @@ def build_embed(targets, enemy_label, has_ff):
         stat = f'{bs:,}' if bs else f'level {lvl}'
         lines.append(f'`{tid}` **{name}** - {band}, {stat}')
 
-    cmds = '\n'.join(f'/enemy stakeout add torn_id:{t[0]}' for t in targets[:3])
     note = ('' if has_ff else
             '\n-# No FFScouter data, so these are ranked by level. Treat the '
             'order as rough.')
-
-    return create_embed(
+    until = (f'until the war starts (<t:{int(war_start)}:R>)' if war_start else f'for {DEFAULT_WATCH_HOURS} hours')
+    embed = create_embed(
         title=f'\U0001f575️ Worth watching · {enemy_label}',
         description=(
             f'The {len(targets)} enemies most likely to hurt us, measured '
             f'against our own roster.\n\n' + '\n'.join(lines) +
-            f'\n\n**👀 Watch all** below starts a stakeout on every one '
-            f'(management, 48 hours). Or add single ones:\n```\n{cmds}\n```'
-            f'\n-# Nothing is being watched yet. A stakeout records when each '
-            f'one is online every 15 minutes; `/enemy stakeout report` then '
-            f'shows when they sleep (the time to hit them) and when to hide.' + note),
+            f'\n\n**👀 Watch all**, or pick some in the list, to start '
+            f'stakeouts {until} (management). **📊 Report** shows what we have '
+            f'learned so far; the full report posts here 3 hours before the war.'
+            f'\n-# A stakeout records when each one is online every 15 minutes, '
+            f'which tells us their timezone, when they sleep (the time to hit '
+            f'them) and when they are on.' + note),
         color=EMBED_COLOR_WARNING)
+    if war_start:
+        embed.set_footer(text=f'starts {int(war_start)}')
+    return embed
 
 
-async def post_suggestions(bot, channel_id, enemy_faction_id, enemy_label=''):
+async def post_suggestions(bot, channel_id, enemy_faction_id, enemy_label='', war_id=None, war_start=None):
     """
     Fetch both rosters, pick targets, post. Returns the number suggested,
     or None when it could not run - an unreadable enemy roster says nothing
@@ -133,21 +141,28 @@ async def post_suggestions(bot, channel_id, enemy_faction_id, enemy_label=''):
     has_ff = bool(ff_data)
 
     targets = pick_targets(enemy_members, own_members, ff_data, has_ff)
-    embed = build_embed(targets, enemy_label or str(enemy_faction_id), has_ff)
+    embed = build_embed(targets, enemy_label or str(enemy_faction_id), has_ff, war_start)
     if embed is None:
         logger.info('Stakeout suggestions: nobody above our own average')
         return 0
 
     try:
-        await channel.send(embed=embed, view=WatchAllView(getattr(bot, 'stakeout_manager', None)))
+        msg = await channel.send(embed=embed, view=ScoutView(getattr(bot, 'stakeout_manager', None), targets))
     except Exception as e:
         logger.error(f'Stakeout suggestions: post failed: {e}')
         return None
+    # Remembered so the pre-war report knows which enemies and where to post.
+    if war_id:
+        cards = load_json(CARDS_FILE, default={}) or {}
+        cards[str(war_id)] = {'channel_id': channel_id, 'message_id': getattr(msg, 'id', None),
+                              'ids': [t[0] for t in targets], 'label': enemy_label, 'start': war_start}
+        save_json(CARDS_FILE, cards)
     logger.info(f'Stakeout suggestions: posted {len(targets)} target(s)')
     return len(targets)
 
 
-WATCH_HOURS = 48     # the most a stakeout can run (StakeoutManager caps at 48)
+DEFAULT_WATCH_HOURS = 48
+CARDS_FILE = os.path.join('data', 'scout_cards.json')
 
 
 def ids_in_card(description):
@@ -155,20 +170,122 @@ def ids_in_card(description):
     return re.findall(r'^`(\d+)`', description or '', re.M)
 
 
-class WatchAllView(discord.ui.View):
-    """One click starts a stakeout on every suggested enemy (Pat, 01/12/2026:
-    suggestions were posted, but typing /enemy stakeout add with an id for
-    each was tedious, and nobody did: 0 stakeouts ran through the last war).
-    Persistent (fixed custom_id); the ids are read back from the card
-    itself, so it still works after a restart. Management only."""
+def watch_hours(war_start, now=None):
+    """How long a stakeout from the card runs: until the war starts plus 6h
+    (the opening hours matter most), at least a day, at most a week."""
+    if not war_start:
+        return DEFAULT_WATCH_HOURS
+    from features.stakeout import MAX_HOURS_WAR
+    now = now or time.time()
+    return int(min(MAX_HOURS_WAR, max(24, math.ceil((int(war_start) - now) / 3600) + 6)))
 
-    def __init__(self, manager=None):
+
+def _card_start(embed):
+    m = re.search(r'starts (\d+)', getattr(getattr(embed, 'footer', None), 'text', None) or '')
+    return int(m.group(1)) if m else None
+
+
+# ---------------------------------------------------------------- the report
+
+def best_hit_window(reports, span=3):
+    """(start hour, end hour, how many usually offline) for the span-hour TCT
+    window when the most of these enemies are usually offline, or None."""
+    stats = [r['hour_stats'] for r in reports if r and r.get('hour_stats')]
+    if not stats:
+        return None
+    off = [sum(1 for st in stats if (st.get(h) or {}).get('offline_p', 0) >= 0.6) for h in range(24)]
+    best = max(range(24), key=lambda h: (sum(off[(h + k) % 24] for k in range(span)), -h))
+    worst_in_window = min(off[(best + k) % 24] for k in range(span))
+    return best, (best + span) % 24, worst_in_window
+
+
+def enemy_lines(report, heat_row):
+    """One enemy's report as short lines (an embed field value)."""
+    from features.stakeout import next_occurrence_of_hour
+    if not report or report.get('total_checks', 0) < 8:
+        have = report.get('total_checks', 0) if report else 0
+        return f'Not enough data yet ({plural(have, "check")}; needs a few hours of watching).'
+    out = []
+    if report.get('estimated_tz'):
+        out.append(f"🌍 Likely **{report['estimated_tz']}**")
+    sw = report.get('sleep_window')
+    if sw:
+        s, e, conf = sw
+        out.append(f'💤 Usually off **{s:02d}:00-{e:02d}:00 TCT** (<t:{next_occurrence_of_hour(s)}:t> your time) '
+                   f'· {conf * 100:.0f}% sure · best time to hit')
+    pk = report.get('peak_online_window')
+    if pk:
+        s, e, conf = pk
+        out.append(f'👀 Usually on **{s:02d}:00-{e:02d}:00 TCT** (<t:{next_occurrence_of_hour(s)}:t> your time)')
+    out.append(f"📶 Online {report['online_pct']:.0f}% of checks · {report['duration_hours']:.0f}h of data "
+               f"({report.get('hours_covered', 0)}/24 hours seen)")
+    out.append(heat_row)
+    return '\n'.join(out)
+
+
+def report_embed(manager, ids, label):
+    """The scouting report for the enemies on a card that have stakeout data,
+    or None when none of them has any."""
+    reports = [(tid, manager.generate_report(tid)) for tid in ids]
+    reports = [(tid, r) for tid, r in reports if r]
+    if not reports:
+        return None
+    embed = create_embed(title=f'📊 Scouting report · {label}',
+                         description='', color=EMBED_COLOR_WARNING)
+    usable = [r for _, r in reports if r.get('total_checks', 0) >= 8]
+    best = best_hit_window(usable)
+    lines = []
+    if best and usable:
+        from features.stakeout import next_occurrence_of_hour
+        s, e, n = best
+        lines.append(f'🎯 **Best time to hit them:** {s:02d}:00-{e:02d}:00 TCT '
+                     f'(<t:{next_occurrence_of_hour(s)}:t> your time) · '
+                     f'{n} of {len(usable)} usually offline')
+    lines.append(f'Watched: {plural(len(reports), "enemy", "enemies")} of {len(ids)} suggested.')
+    embed.description = '\n'.join(lines)
+    for tid, r in reports[:24]:
+        heat = manager.format_heatmap_text(r).split('\n')[1]
+        embed.add_field(name=f"{r['name']} [{tid}]", value=enemy_lines(r, heat)[:1024], inline=False)
+    embed.set_footer(text='Heatmap: each square is one TCT hour, 00 to 23. 🟥 on 70%+ · 🟧 45%+ · 🟨 20%+ · '
+                          '🟩 rarely · ⬛ no data. Timezones are guessed from when they sleep.')
+    return embed
+
+
+async def post_scout_report(bot, war_id):
+    """The automatic pre-war report (wars.py calls it 3h before the start).
+    True when posted, False when there was nothing to report."""
+    manager = getattr(bot, 'stakeout_manager', None)
+    card = (load_json(CARDS_FILE, default={}) or {}).get(str(war_id))
+    if not manager or not card:
+        return False
+    channel = bot.get_channel(card.get('channel_id')) if bot else None
+    embed = report_embed(manager, card.get('ids') or [], card.get('label') or 'enemy')
+    if channel is None or embed is None:
+        return False
+    await channel.send(content='📊 **Scouting report** · the war starts soon', embed=embed)
+    return True
+
+
+# ------------------------------------------------------------------ the card
+
+class ScoutView(discord.ui.View):
+    """The buttons on a suggestions card (Pat, 01/12/2026: "watch all and some
+    option to watch individual as well", and see the results before the
+    war). Persistent (fixed custom_ids): the ids and the war start are read
+    back from the card itself, so it still works after a restart. Watching is
+    management only; the report anyone in the channel can open."""
+
+    def __init__(self, manager=None, targets=None):
         super().__init__(timeout=None)
         self.manager = manager
+        options = [discord.SelectOption(label=f'{name} ({band})'[:100], value=str(tid))
+                   for tid, name, _lvl, _bs, band in (targets or [])[:25]]
+        # Registered at start-up with a stand-in option: the real choices
+        # come back in the interaction, whatever the stored list says.
+        self.pick.options = options or [discord.SelectOption(label='-', value='0')]
+        self.pick.max_values = len(self.pick.options)
 
-    @discord.ui.button(label='Watch all', emoji='👀', style=discord.ButtonStyle.primary,
-                       custom_id='stakeout:watch_all')
-    async def watch_all(self, interaction, button):
+    async def _watch(self, interaction, ids):
         from utils.helpers import is_management
         if not is_management(interaction):
             await interaction.response.send_message('Management only.', ephemeral=True)
@@ -176,26 +293,56 @@ class WatchAllView(discord.ui.View):
         if self.manager is None:
             await interaction.response.send_message('Stakeouts are not available right now.', ephemeral=True)
             return
-        embed = interaction.message.embeds[0] if interaction.message and interaction.message.embeds else None
-        ids = ids_in_card(embed.description if embed else '')
         if not ids:
             await interaction.response.send_message('No enemies found on this card.', ephemeral=True)
             return
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
+        from features.stakeout import MAX_HOURS_WAR
+        embed = interaction.message.embeds[0] if interaction.message.embeds else None
+        hours = watch_hours(_card_start(embed))
         started, skipped = [], []
         for tid in ids:
-            ok, msg, name = await self.manager.add_stakeout(tid, WATCH_HOURS, interaction.user.id)
-            (started if ok else skipped).append(name or tid if ok else f'{tid}: {msg}')
-        button.disabled = True
-        button.label = f'Watching {len(started)}' if started else 'Nothing started'
-        try:
-            await interaction.message.edit(view=self)
-        except discord.HTTPException:
-            pass
-        text = (f'👀 Now watching **{len(started)}** for {WATCH_HOURS} hours: {", ".join(started)}.'
-                if started else '👀 Nothing new started.')
+            ok, msg, name = await self.manager.add_stakeout(tid, hours, interaction.user.id, max_hours=MAX_HOURS_WAR)
+            if ok:
+                started.append(name or tid)
+            else:
+                skipped.append(f'{tid}: {msg}')
+        who = getattr(interaction.user, 'display_name', 'Someone')
+        text = (f'👀 {who} started watching **{", ".join(started)}** for {hours}h.' if started
+                else '👀 Nothing new started.')
         if skipped:
             text += '\n-# Skipped: ' + '; '.join(skipped)[:900]
-        text += ('\n-# Their online pattern builds up every 15 minutes. `/enemy stakeout report torn_id:<id>` '
-                 'shows when they sleep; `/enemy stakeout list` shows everyone being watched.')
-        await interaction.followup.send(text, ephemeral=True)
+        # Public, so the rest of management sees who is being watched.
+        await interaction.followup.send(text)
+
+    @discord.ui.button(label='Watch all', emoji='👀', style=discord.ButtonStyle.primary,
+                       custom_id='stakeout:watch_all', row=0)
+    async def watch_all(self, interaction, button):
+        embed = interaction.message.embeds[0] if interaction.message and interaction.message.embeds else None
+        await self._watch(interaction, ids_in_card(embed.description if embed else ''))
+
+    @discord.ui.button(label='Report', emoji='📊', style=discord.ButtonStyle.secondary,
+                       custom_id='stakeout:report', row=0)
+    async def report(self, interaction, button):
+        if self.manager is None:
+            await interaction.response.send_message('Stakeouts are not available right now.', ephemeral=True)
+            return
+        embed = interaction.message.embeds[0] if interaction.message and interaction.message.embeds else None
+        ids = ids_in_card(embed.description if embed else '')
+        title = (embed.title or '').split('·', 1)[-1].strip() if embed else 'enemy'
+        rep = report_embed(self.manager, ids, title)
+        if rep is None:
+            await interaction.response.send_message(
+                'No data yet: nobody on this card is being watched. Press 👀 Watch all or pick some first.',
+                ephemeral=True)
+            return
+        await interaction.response.send_message(embed=rep, ephemeral=True)
+
+    @discord.ui.select(placeholder='Or pick who to watch…', custom_id='stakeout:pick', min_values=1, row=1,
+                       options=[discord.SelectOption(label='-', value='0')])
+    async def pick(self, interaction, select):
+        await self._watch(interaction, [v for v in select.values if v != '0'])
+
+
+# Old name, kept for anything that still imports it.
+WatchAllView = ScoutView
