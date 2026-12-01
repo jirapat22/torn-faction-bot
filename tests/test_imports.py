@@ -12501,6 +12501,20 @@ def test_attack_wiki_page_answers_attack_questions():
     text = open('features/wiki/attack.md').read()
     assert '$' not in text and 'cash reward' not in text and '\u2014' not in text and 'xanax' not in text.lower()
 
+def test_happy_and_faction_wiki_pages():
+    """Pat pasted the wiki Happy and Faction pages (01/12/2026). Happy jump
+    timing and Steadfast (the real gym gains perk) find their sections, and
+    neither page keeps cash amounts or Xanax."""
+    from features.ask_ai import FactBook, mechanics_sections
+    fb = FactBook('data', roster={})
+    for q, sec in (('when does happy reset?', '15 minute reset'), ('how much happy does a candy give?', 'Candy'),
+                   ('how do i raise my max happy?', 'Base max happy'), ('what is steadfast?', 'Steadfast'),
+                   ('how does a raid work?', 'Raids'), ('how long am i a recruit?', 'Recruit status')):
+        assert sec in str(mechanics_sections(q, fb)[:1]), q
+    for page in ('happy', 'faction'):
+        text = open(f'features/wiki/{page}.md').read()
+        assert '$' not in text and 'xanax' not in text.lower() and '\u2014' not in text, page
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12736,4 +12750,5 @@ if __name__ == '__main__':
     test_audit_30_11_followups_compare_and_short_wiki_prompt()
     test_gym_requirements_events_window_and_private_part()
     test_attack_wiki_page_answers_attack_questions()
+    test_happy_and_faction_wiki_pages()
     print('All smoke tests passed.')
