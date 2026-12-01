@@ -12,6 +12,7 @@ Features:
 
 import asyncio
 import discord
+import re
 from datetime import datetime
 from utils.helpers import load_json, save_json, create_embed, format_timestamp, get_current_timestamp, plural
 from utils.torn_api import fetch_faction_data, fetch_faction_data_v2, fetch_faction_attacks
@@ -176,6 +177,40 @@ def war_roster(faction_members, war_members=None, attack_stats=None):
         if busy(st):
             out.append((str(uid), f'ID:{uid}{LEFT_MARK}'))
             have.add(str(uid))
+    return out
+
+
+def final_factions(war_entry, fallback):
+    """{faction id: {name, score}} from Torn's ended ranked war record when
+    it has a score for every faction, else the fallback (the last tick)."""
+    got = (war_entry or {}).get('factions') if isinstance(war_entry, dict) else None
+    if isinstance(got, dict) and got and all(isinstance(v, dict) and v.get('score') is not None
+                                             for v in got.values()):
+        merged = {}
+        for fid, v in got.items():
+            old = (fallback or {}).get(fid) or (fallback or {}).get(str(fid)) or {}
+            merged[str(fid)] = dict(old, name=v.get('name') or old.get('name'), score=v.get('score'))
+        return merged
+    return fallback or {}
+
+
+def ping_line(lines, head, limit=1900):
+    """The message text that actually pings: the head plus every Discord
+    mention found in the card's lines, once each, on one line. Discord only
+    notifies mentions in message content, never inside an embed. None when
+    nobody in the card can be pinged (unlinked members), so no empty text."""
+    seen = []
+    for line in lines:
+        for m in re.findall(r'<@!?\d+>', line):
+            if m not in seen:
+                seen.append(m)
+    if not seen:
+        return None
+    out = head
+    for i, m in enumerate(seen):
+        if len(out) + len(m) + 1 > limit:
+            return out + f' +{len(seen) - i} more'
+        out += ' ' + m
     return out
 
 
@@ -2271,7 +2306,10 @@ class WarTracker:
                 'a night, and you cannot be hit at all while flying.'),
             color=EMBED_COLOR_WARNING,
         )
-        await channel.send(embed=embed)
+        # The ping goes in the message text: mentions inside an embed never
+        # notify anyone, so the farmed member never heard (01/12/2026).
+        await channel.send(content=ping_line(lines, '\U0001f6e1\ufe0f Stop the bleed:'), embed=embed,
+                           allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
         logger.info(f'Turtle alert posted for {len(lines)} member(s)')
 
     async def load_bleed_streaks(self):
@@ -2622,9 +2660,12 @@ class WarTracker:
         desc += ('\n-# A revived member goes straight back to being farmed, '
                  'which is where most of our points bleed.')
 
-        await channel.send(embed=create_embed(
-            title=f'\U0001fa78 Revive check \u00b7 {when_label}',
-            description=desc, color=EMBED_COLOR_WARNING))
+        # Pings in the message text (embed mentions never notify): this is
+        # something each member has to go and do themselves.
+        await channel.send(content=ping_line(lines, f'\U0001fa78 Revive check \u00b7 {when_label}: set revives to nobody'),
+                           embed=create_embed(title=f'\U0001fa78 Revive check \u00b7 {when_label}',
+                                              description=desc, color=EMBED_COLOR_WARNING),
+                           allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
         return True
 
     async def post_prewar_offline(self, channel, when_label):
@@ -3028,6 +3069,12 @@ class WarTracker:
             if self.current_war_id and self.current_war_id in self.war_history:
                 final_war_data = self.war_history[self.current_war_id]
                 factions = final_war_data.get('factions', {})
+                # The FINAL score: the history copy is the last minute-tick
+                # of the running war, so the war-end post said 5363 while the
+                # reports said 5377 (war 52994, 24/11/2026). Torn's ended
+                # record has the final numbers; the history copy is only the
+                # fallback.
+                factions = final_factions(rankedwars.get(str(self.current_war_id)), factions)
 
                 # Determine win/loss and opponent
                 our_score = 0

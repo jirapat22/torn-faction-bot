@@ -7,7 +7,7 @@ A Discord bot for a Torn.com faction (Ascended Punks), running on Pat's home Mac
 ## Commands
 
 ```bash
-<py> -m pytest -q tests/          # full suite (243 tests), the one to trust
+<py> -m pytest -q tests/          # full suite (244 tests), the one to trust
 <py> -m pytest -q tests/test_imports.py::test_flytrack_logic   # single test
 <py> tests/test_imports.py        # runs test_imports.py ONLY, see note below
 <py> bot.py                       # run locally (needs .env)
@@ -237,6 +237,9 @@ Anything accumulating per-player needs an explicit retention policy; several fil
 - Typed times (`stamp_times`, audit 28/11/2026): a length needs a length word ("for/lasts/(24h)/24-hour event"; "in 2 days" is not one), weeks count, "today/tomorrow 1pm TCT" are dated, lower-case "tct" is normalised. `event_from_post` takes the end from an "X to Y" line too, and a post with no heading is named from its first line up to the date. `enrich_draft` drops "Normally runs 24 hours" when the draft gives its own length, including the AI's own "normally runs 24 hours" clause. Chat event lines for fixed-start events (Black Friday) use `api_window`'s real 12:00-12:00 window.
 - Posted times use ONE format, `when_tct()` in `utils/helpers.py`: "Saturday 28/11/2026 13:00 TCT (<local>, <countdown>)" (Pat, 27/11/2026). Typed text (chat drafts, the draft's ✏️ Change box, `/announce`) goes through `stamp_times()` (dates a weekday time, adds Ends, stamps); the Change box shows text without the codes (`unstamp_times`).
 - **War availability posts** (Pat, 01/12/2026): the "still no answer" chaser (`poll_chase_post` in wars.py) puts the mentions in the MESSAGE text (mentions inside an embed never ping; the old card pinged nobody), compact on one line, with a link to the poll (`_poll_link`); members not linked to Discord are named in the card with a /register hint. Chases run at 36h and 26h before the war (`POLL_CHASE_CHECKPOINTS`; the poll itself posts at 48h), also when nobody has answered yet (only a missing poll skips); an early chase missed by 6h+ (war found late) is skipped (`chase_should_post`); the label uses the real hours left. Poll results (`results_text`) say "N of M answered", the top 3 times with local stamps, and a "rough guide" warning under half turnout; names drop the " [torn id]" suffix (`short_name`).
+- **Pings live in message text** (pre-war check 01/12/2026): Discord never notifies a mention inside an embed, so the revive check and "Stop the bleed" put their mentions in the message content too (`ping_line`); the management-only "Quiet members" list deliberately does not ping. Any new post meant to reach a member must do the same.
+- **Stakeout "👀 Watch all"** (`stakeout_suggest.WatchAllView`, custom_id `stakeout:watch_all`, registered in bot.py with `bot.stakeout_manager`): one click (management) starts a 48h stakeout on every enemy on the war's suggestion card; ids are read back from the card, so it survives restarts. Stakeouts record online patterns (no alerts); `/enemy stakeout report` reads them. Nobody started one by hand last war.
+- **War-end score** comes from Torn's ended `rankedwars` record (`final_factions`), not the last minute-tick (war 52994's post said 5363, final 5377).
 - User-facing counts use `plural()` / `verb()` from `utils/helpers.py` ("1 member has"), never "member(s) have" (UX audit 14/11/2026, read from the real channels).
 
 - Comments explain **why**, especially the non-obvious constraint a line defends against. Much of this codebase's value is in knowing which failure a guard exists for.

@@ -18,6 +18,9 @@ the war board can never disagree about the same enemy.
 """
 
 import logging
+import re
+
+import discord
 
 from utils.helpers import create_embed
 from config import EMBED_COLOR_WARNING
@@ -89,10 +92,11 @@ def build_embed(targets, enemy_label, has_ff):
         description=(
             f'The {len(targets)} enemies most likely to hurt us, measured '
             f'against our own roster.\n\n' + '\n'.join(lines) +
-            f'\n\n**Add the ones you want:**\n```\n{cmds}\n```'
-            f'\n-# Nothing is being watched yet. A stakeout tells you when '
-            f'they come online or leave hospital, so pick the ones you plan '
-            f'to hit or hide from.' + note),
+            f'\n\n**👀 Watch all** below starts a stakeout on every one '
+            f'(management, 48 hours). Or add single ones:\n```\n{cmds}\n```'
+            f'\n-# Nothing is being watched yet. A stakeout records when each '
+            f'one is online every 15 minutes; `/enemy stakeout report` then '
+            f'shows when they sleep (the time to hit them) and when to hide.' + note),
         color=EMBED_COLOR_WARNING)
 
 
@@ -135,9 +139,63 @@ async def post_suggestions(bot, channel_id, enemy_faction_id, enemy_label=''):
         return 0
 
     try:
-        await channel.send(embed=embed)
+        await channel.send(embed=embed, view=WatchAllView(getattr(bot, 'stakeout_manager', None)))
     except Exception as e:
         logger.error(f'Stakeout suggestions: post failed: {e}')
         return None
     logger.info(f'Stakeout suggestions: posted {len(targets)} target(s)')
     return len(targets)
+
+
+WATCH_HOURS = 48     # the most a stakeout can run (StakeoutManager caps at 48)
+
+
+def ids_in_card(description):
+    """The Torn ids listed on a suggestions card ("`123` **name** - ...")."""
+    return re.findall(r'^`(\d+)`', description or '', re.M)
+
+
+class WatchAllView(discord.ui.View):
+    """One click starts a stakeout on every suggested enemy (Pat, 01/12/2026:
+    suggestions were posted, but typing /enemy stakeout add with an id for
+    each was tedious, and nobody did: 0 stakeouts ran through the last war).
+    Persistent (fixed custom_id); the ids are read back from the card
+    itself, so it still works after a restart. Management only."""
+
+    def __init__(self, manager=None):
+        super().__init__(timeout=None)
+        self.manager = manager
+
+    @discord.ui.button(label='Watch all', emoji='👀', style=discord.ButtonStyle.primary,
+                       custom_id='stakeout:watch_all')
+    async def watch_all(self, interaction, button):
+        from utils.helpers import is_management
+        if not is_management(interaction):
+            await interaction.response.send_message('Management only.', ephemeral=True)
+            return
+        if self.manager is None:
+            await interaction.response.send_message('Stakeouts are not available right now.', ephemeral=True)
+            return
+        embed = interaction.message.embeds[0] if interaction.message and interaction.message.embeds else None
+        ids = ids_in_card(embed.description if embed else '')
+        if not ids:
+            await interaction.response.send_message('No enemies found on this card.', ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        started, skipped = [], []
+        for tid in ids:
+            ok, msg, name = await self.manager.add_stakeout(tid, WATCH_HOURS, interaction.user.id)
+            (started if ok else skipped).append(name or tid if ok else f'{tid}: {msg}')
+        button.disabled = True
+        button.label = f'Watching {len(started)}' if started else 'Nothing started'
+        try:
+            await interaction.message.edit(view=self)
+        except discord.HTTPException:
+            pass
+        text = (f'👀 Now watching **{len(started)}** for {WATCH_HOURS} hours: {", ".join(started)}.'
+                if started else '👀 Nothing new started.')
+        if skipped:
+            text += '\n-# Skipped: ' + '; '.join(skipped)[:900]
+        text += ('\n-# Their online pattern builds up every 15 minutes. `/enemy stakeout report torn_id:<id>` '
+                 'shows when they sleep; `/enemy stakeout list` shows everyone being watched.')
+        await interaction.followup.send(text, ephemeral=True)

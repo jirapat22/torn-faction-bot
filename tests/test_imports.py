@@ -12594,6 +12594,78 @@ def test_availability_results_and_chaser_post():
     assert not chase_should_post([36 * 3600], 29 * 3600)
     assert chase_should_post([36 * 3600, 26 * 3600], 25 * 3600)
 
+def test_war_pings_in_text_and_stakeout_watch_all():
+    """01/12/2026 pre-war check: the revive check and "Stop the bleed" put
+    their mentions inside embeds, which never ping; the stakeout suggestions
+    were posted but nobody typed the add command (0 stakeouts last war), so
+    one "Watch all" button starts them all (management only)."""
+    import asyncio
+    from features.wars import ping_line
+    assert ping_line(['- <@1> (a)', '- **b**', '<@1> again <@2>'], 'Head:') == 'Head: <@1> <@2>'
+    assert ping_line(['- **b**'], 'Head:') is None
+    from features.wars import final_factions
+    tick = {'1': {'name': 'Us', 'score': 5363}, '2': {'name': 'Them', 'score': 2731}}
+    ended = {'factions': {'1': {'name': 'Us', 'score': 5377}, '2': {'name': 'Them', 'score': 2731}}}
+    assert final_factions(ended, tick)['1']['score'] == 5377
+    assert final_factions(None, tick) == tick and final_factions({'factions': {}}, tick) == tick
+    from features.stakeout_suggest import ids_in_card, build_embed, WatchAllView
+    e = build_embed([('111', 'Big', 90, 5_000_000, 'AVOID'), ('222', 'Mid', 80, None, 'CAUTION')], 'Foes', True)
+    assert ids_in_card(e.description) == ['111', '222'] and 'Watch all' in e.description
+    assert 'come online' not in e.description
+
+    class Mgr:
+        def __init__(self):
+            self.added = []
+        async def add_stakeout(self, tid, hours, by):
+            self.added.append((tid, hours))
+            return (tid != '222', 'already watched', 'Big' if tid == '111' else None)
+
+    class Resp:
+        def __init__(self, sink):
+            self.sink = sink
+        async def send_message(self, text, ephemeral=False):
+            self.sink.append(text)
+        async def defer(self, ephemeral=False):
+            pass
+
+    class Follow:
+        def __init__(self, sink):
+            self.sink = sink
+        async def send(self, text, ephemeral=False):
+            self.sink.append(text)
+
+    class Msg:
+        embeds = [e]
+        async def edit(self, view=None):
+            pass
+
+    class Perms:
+        def __init__(self, ok):
+            self.manage_guild = ok
+
+    class User:
+        def __init__(self, ok):
+            self.id = 5
+            self.guild_permissions = Perms(ok)
+            self.roles = []
+
+    def inter(ok, sink):
+        i = type('I', (), {})()
+        i.user, i.message, i.response, i.followup = User(ok), Msg(), Resp(sink), Follow(sink)
+        member = i.user
+        i.guild = type('G', (), {'get_member': lambda self, uid: member})()
+        return i
+
+    async def run():
+        mgr, sink = Mgr(), []
+        view = WatchAllView(mgr)
+        await view.watch_all.callback(inter(False, sink))
+        assert sink == ['Management only.'] and not mgr.added, sink
+        sink.clear()
+        await view.watch_all.callback(inter(True, sink))
+        assert mgr.added == [('111', 48), ('222', 48)] and 'Now watching **1**' in sink[0] and 'Skipped' in sink[0], sink
+    asyncio.run(run())
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12834,4 +12906,5 @@ if __name__ == '__main__':
     test_property_education_merits_pages()
     test_jail_company_crimes_pages()
     test_availability_results_and_chaser_post()
+    test_war_pings_in_text_and_stakeout_watch_all()
     print('All smoke tests passed.')
