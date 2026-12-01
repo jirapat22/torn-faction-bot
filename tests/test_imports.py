@@ -12587,6 +12587,12 @@ def test_availability_results_and_chaser_post():
     assert '<@111>' in content and '2 of 33' in content and 'https://discord.com/x' in content, content
     assert '<@' not in embed.description and 'Ellanna' in embed.description and '/register' in embed.description
     assert '\u2014' not in content + embed.description
+    # 36h and 26h chases (Pat, 01/12/2026); a 36h chase missed by hours is skipped.
+    from features.wars import chase_should_post, POLL_CHASE_CHECKPOINTS
+    assert POLL_CHASE_CHECKPOINTS == (36 * 3600, 26 * 3600)
+    assert chase_should_post([36 * 3600], 35 * 3600)
+    assert not chase_should_post([36 * 3600], 29 * 3600)
+    assert chase_should_post([36 * 3600, 26 * 3600], 25 * 3600)
 
 if __name__ == '__main__':
     test_faction_facts_from_pat()

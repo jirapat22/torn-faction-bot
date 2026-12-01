@@ -103,7 +103,10 @@ REVIVE_CHECK_CHECKPOINTS = (6 * 3600,)
 # Chasing non-voters has to happen while the poll is still OPEN, and it now
 # closes 24h out - so the chase sits a couple of hours before that, not at
 # the 6h revive checkpoint where it would arrive after the door shut.
-POLL_CHASE_CHECKPOINTS = (26 * 3600,)
+# Pat, 01/12/2026: a second, earlier chase. The poll itself goes up 48h out,
+# so the extra one sits at 36h (halfway through the poll's open time); a
+# chase at 48h would ping people about a poll posted that same minute.
+POLL_CHASE_CHECKPOINTS = (36 * 3600, 26 * 3600)
 
 TURTLE_WINDOW_SECONDS = _TURTLE_WINDOW_MINUTES * 60
 TURTLE_HIT_THRESHOLD = _TURTLE_HIT_THRESHOLD
@@ -174,6 +177,19 @@ def war_roster(faction_members, war_members=None, attack_stats=None):
             out.append((str(uid), f'ID:{uid}{LEFT_MARK}'))
             have.add(str(uid))
     return out
+
+
+CHASE_LATE_SKIP_SECONDS = 6 * 3600
+
+
+def chase_should_post(passed, remaining):
+    """Whether the chase checkpoints just passed should post now. The last
+    call (the smallest checkpoint) always does; an earlier one missed by
+    more than CHASE_LATE_SKIP_SECONDS (a war found late, so its poll was
+    only just posted) does not."""
+    if min(POLL_CHASE_CHECKPOINTS) in passed:
+        return True
+    return any(remaining > c - CHASE_LATE_SKIP_SECONDS for c in passed)
 
 
 def poll_chase_post(silent, roster_size, when_label, mention_for, poll_link=''):
@@ -2775,10 +2791,11 @@ class WarTracker:
             return False
 
         answered = self._availability_responders(war_id)
-        if not answered:
-            # No poll, or nobody has answered at all. Chasing the whole faction
-            # on a poll that may not exist would be worse than saying nothing.
-            logger.info('Poll chase: no responders recorded, skipping')
+        if not answered and not self._poll_link(war_id):
+            # No poll for this war. Chasing the whole faction on a poll that
+            # doesn't exist would be worse than saying nothing. (A poll nobody
+            # has answered yet IS chased: at the 36h chase that is common.)
+            logger.info('Poll chase: no poll for this war, skipping')
             return False
 
         silent = [(m.get('name', f'ID:{t}'), str(t))
@@ -2841,8 +2858,14 @@ class WarTracker:
         chase_done = set(self.revive_checks.get(chase_key, []))
         chase_passed = [c for c in POLL_CHASE_CHECKPOINTS
                         if remaining <= c and c not in chase_done]
+        if chase_passed and not chase_should_post(chase_passed, remaining):
+            # An early chase missed by hours (war found late, poll just
+            # posted): skip it quietly rather than ping about a fresh poll.
+            self.revive_checks[chase_key] = sorted(chase_done | set(chase_passed))
+            await self.save_revive_checks()
+            chase_passed = []
         if chase_passed:
-            hours = min(chase_passed) // 3600
+            hours = max(1, remaining // 3600)
             try:
                 await self.post_poll_chasers(war_id, f'{hours}h before the war')
                 self.revive_checks[chase_key] = sorted(chase_done | set(chase_passed))
