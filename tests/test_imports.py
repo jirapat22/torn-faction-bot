@@ -10278,9 +10278,9 @@ def test_saved_wiki_pages_answer_the_right_section():
 
     # A Torn topic with nothing saved: the link, not the AI's chat guess.
     async def chatter(session, messages, f, used):
-        return 'Stocks unlock once you reach the required level!', list(messages)
-    # (Travel was the example until its page was saved, 01/12/2026.)
-    ans = asyncio.run(answer_question(None, 'how does the stock market work in torn?', FactBook('data', roster={}),
+        return 'The casino unlocks once you reach the required level!', list(messages)
+    # (Travel, then the stock market, were the example until pages mentioning them were saved, 01/12/2026.)
+    ans = asyncio.run(answer_question(None, 'how does the casino work in torn?', FactBook('data', roster={}),
                                       providers=[('fake', chatter)]))
     assert 'wiki.torn.com' in ans.text and 'required level' not in ans.text, ans.text
 
@@ -12549,6 +12549,23 @@ def test_property_education_merits_pages():
         text = open(f'features/wiki/{page}.md').read()
         assert '$' not in text and 'xanax' not in text.lower() and 'vault' not in text.lower() and '\u2014' not in text, page
 
+def test_jail_company_crimes_pages():
+    """Pat pasted Jail, Companies and Crimes 2.0 (01/12/2026). Each answers
+    its own questions, and OC questions still go to the Organized Crime page
+    (the broader Crimes page steps aside when "organized crime" is named,
+    and Jail's old "crims" keyword shared a root with "crimes")."""
+    from features.ask_ai import FactBook, mechanics_sections
+    fb = FactBook('data', roster={})
+    for q, sec in (('how does busting work?', 'Busting someone out'), ('when do i get job points?', 'Job points'),
+                   ('what happens on a critical fail?', 'critical fail'), ('how do crimes work?', 'How crimes work')):
+        assert sec in str(mechanics_sections(q, fb)[:1]), q
+    for q in ('how do ocs work?', 'how do organised crimes work?'):
+        got = mechanics_sections(q, fb)
+        assert got and all('Organized Crime' in g.split(';')[0] for g in got[:2]), (q, [g[:50] for g in got])
+    for page in ('jail', 'company', 'crimes'):
+        text = open(f'features/wiki/{page}.md').read()
+        assert '$' not in text and 'xanax' not in text.lower() and '\u2014' not in text, page
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12787,4 +12804,5 @@ if __name__ == '__main__':
     test_happy_and_faction_wiki_pages()
     test_energy_racket_travel_outside_hit_pages()
     test_property_education_merits_pages()
+    test_jail_company_crimes_pages()
     print('All smoke tests passed.')

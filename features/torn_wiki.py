@@ -220,9 +220,15 @@ def find_wiki(question, pages):
     if not kw:
         return []
     generic = bool(GENERIC_RX.search(question or ''))
+    # A question that names a more specific page ("organized crime") does
+    # not also want the broader page whose title it only partly matches
+    # ("Crimes"): "how do OCs work?" got the Crimes 2.0 page first (01/12/2026).
+    named = [stems(p[0]) & kw for p in pages]
     scored = []
-    for title, source, sections, topic in pages:
+    for (title, source, sections, topic), mine in zip(pages, named):
         if not any(t <= kw for t in topic):
+            continue
+        if mine and any(mine < other for other in named):
             continue
         tw = stems(title)
         for order, (head, body) in enumerate(sections):
