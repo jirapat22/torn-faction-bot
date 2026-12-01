@@ -224,14 +224,14 @@ def summary_text(report, our_id, war_id=None):
     result = str(war.get('result') or '')
     won = war.get('winner') == our_id
     if 'peace' in result:
-        head = '🤝 Peace treaty'
+        head = '🤝 Ended with a peace treaty'
     elif won:
         head = f'✅ We took **{code}**!' if assault else f'✅ We held **{code}**!'
     else:
         head = f'❌ We did not take **{code}**' if assault else f'❌ We lost **{code}**'
     how = RESULTS.get(result, result.replace('_', ' ') or 'result unknown')
     lines = [f'🏴 **Territory war over: {code}** vs **{enemy.get("name") or "enemy"}**',
-             f'{head} ({how})',
+             head if 'peace' in result else f'{head} ({how})',
              f'📊 Wall score: us **{int(ours.get("score") or 0):,}**, them **{int(enemy.get("score") or 0):,}**',
              f'🧱 We joined the wall {plural(int(ours.get("joins") or 0), "time")}, '
              f'cleared {plural(int(ours.get("clears") or 0), "enemy", "enemies")} off it']
@@ -246,8 +246,12 @@ def summary_text(report, our_id, war_id=None):
     else:
         lines.append('Nobody from us scored on the wall.')
     if war.get('start') is not None and war.get('end'):
-        hours = max(0, int(war['end']) - int(war['start'])) // 3600
-        lines.append(f'-# Lasted {plural(hours, "hour")}')
+        # The first real one (KAB, 30/11/2026) ended by treaty after 54
+        # minutes and said "Lasted 0 hours".
+        mins = max(0, int(war['end']) - int(war['start'])) // 60
+        h, m = divmod(mins, 60)
+        took = ' '.join(x for x in (plural(h, 'hour') if h else '', plural(m, 'minute') if m or not h else '') if x)
+        lines.append(f'-# Lasted {took}')
     return '\n'.join(lines)
 
 

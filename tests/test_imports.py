@@ -12159,6 +12159,11 @@ def test_territory_wars_pure_parts():
                '777': {'name': 'Baddies', 'type': 'aggressor', 'score': 500, 'joins': 2, 'clears': 0}}}}
     text = tw.summary_text(rep, 45)
     assert 'We held **ABC**' in text and 'Ikaros22' in text and 'Idle' not in text and '2 hours' in text, text
+    # The first real one (30/11/2026): a 54 minute peace treaty.
+    peace = {'territorywarreport': {'war': {'start': 0, 'end': 54 * 60, 'winner': 777, 'result': 'end_with_peace_treaty'},
+             'territory': {'name': 'KAB'}, 'factions': {'45': {'type': 'aggressor', 'members': {}}, '777': {'name': 'X'}}}}
+    pt = tw.summary_text(peace, 45)
+    assert '🤝 Ended with a peace treaty\n' in pt and 'Lasted 54 minutes' in pt, pt
     assert tw.summary_text({'territorywarreport': {}}, 45) is None
     lines = tw.racket_changes({'AAA': {'name': 'Drug Lab I', 'level': 1}},
                               {'AAA': {'name': 'Drug Lab II', 'level': 2}, 'BBB': {'name': 'Bordello I', 'level': 1}},
