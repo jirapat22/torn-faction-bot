@@ -2468,8 +2468,11 @@ def advice_guide(question, facts):
     from features.torn_wiki import find_wiki, load_pages
     found = find_wiki(q, load_pages()) or []
     # An advice question wants the page's tips section first, when it has one.
-    tips = [f for f in found if re.search(r'\btips\b|\bchecklist\b', f.split(';', 1)[0], re.I)]
-    return (tips + [f for f in found if f not in tips])[:2]
+    # "Which merits should I get?" wants the "which to pick" sections, not
+    # the page intro (01/12/2026: got a vague take built from the intro).
+    tips = [f for f in found if re.search(r'\btips\b|\bchecklist\b|\bwhich \w+ (?:to pick|should)\b|\bto pick\b',
+                                          f.split(';', 1)[0], re.I)]
+    return (tips + [f for f in found if f not in tips])[:3 if tips else 2]
 
 
 def events_head(ftext):

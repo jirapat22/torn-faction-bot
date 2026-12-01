@@ -14,10 +14,10 @@ Each upgrade is a +3% passive boost to one battle stat (+30% at 10/10):
 - Brawn: strength. Sharpness: speed. Protection: defense. Evasion: dexterity.
 These boost your stats in fights; they do not change gym gains.
 
-## Weapon mastery merits
+## Weapon mastery merits (which merits to pick for weapons)
 Each upgrade gives +1% damage and +0.2 accuracy with one weapon type (+10% and +2.0 at 10/10): Heavy Artillery, Machine Gun, Rifle, SMG, Shotgun, Pistol, Club, Piercing, Slashing, Mechanical, and Temporary. Temporary Mastery only helps damaging temporaries (Molotov Cocktail, grenades, HEG, Brick, Claymore Mine, Fireworks, Nail Bomb, Ninja Stars, Snowball, Throwing Knife, Trout), not Flash Grenades, Pepper Spray or needles.
 
-## Other merit upgrades
+## Other merit upgrades (which merits to pick, nerve, crit, life, stealth)
 - Nerve Bar: +1 max nerve per upgrade.
 - Critical Hit Rate: +0.5% per upgrade (base is about 12%).
 - Life Points: +5% max life per upgrade.
