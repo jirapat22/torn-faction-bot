@@ -2399,7 +2399,7 @@ def game_question(question, facts):
 # 22/11/2026: the AI skipped the lookup and said a ranked war has "no fixed
 # time limit", the page says 123 hours at most).
 MECH_RX = re.compile(r"\bhow (?:does|do|is|are)\b[^?\n]*\bwork|\bhow (?:do|does|can|could) (?:i|you|a|an|one|people|players?|someone)\b|"
-                     r"\bhow (?:long|much|many)\b|\bhow is\b[^?\n]*\b(?:calculated|worked out|decided|counted|made)\b|"
+                     r"\bhow (?:long|much|many|fast|often|far)\b|\bhow is\b[^?\n]*\b(?:calculated|worked out|decided|counted|made)\b|"
                      r"\bwhat (?:is|are|does|do)\b|\bwhat'?s\b|\bexplain\b|\btell me about\b|\bhow to\b|"
                      r"\bwhat (?:items?|tools?|roles?|level|happens)\b|\bwhich\b|\bwhen (?:does|do|is|are)\b|"
                      r"\bdoes\b[^?\n]*\bcount\b|^\s*why\b|\bcan (?:i|you|a|an|people|someone)\b|\bis it\b|"
@@ -3155,7 +3155,11 @@ def guard_question(question, management=True, game=False):
         gym_q = GYM_Q_RX.search(q) and not STATS_HARD_RX.search(q)
         if STATS_RX.search(q) and not gym_q:
             return STATS_REFUSAL
-        if XANAX_RX.search(q):
+        # "How do energy refills work?" is a game question (01/12/2026, Energy
+        # page saved); "refill" alone stays with Xanax/payout talk otherwise.
+        refill_q = re.search(r'\b(?:energy|point|points|nerve|special|inactivity) refills?\b', q, re.I) \
+            and not re.search(r'\bxan', q, re.I)
+        if XANAX_RX.search(q) and not refill_q:
             return XANAX_REFUSAL
     return None
 
@@ -3226,6 +3230,8 @@ STATUS_NOW_RX = re.compile(
 STATUS_PAST_RX = re.compile(r"\b(?:given|friendly|last|ago|yesterday|week|most|least|revives?|rules?|hit|"
                             r"hits|attack\w*|hosped|by|been|while|since|days?|not|never|offline|every|"
                             r"often|usually|"
+                            # "how many items can I carry abroad?" is the Travel page (01/12/2026)
+                            r"items?|carry|capacity|take|bring|weapons?|armou?r|suitcases?|"
                             # "any enemies flying?" is the enemy (flytrack), not our roster
                             r"enem\w*|opponents?|targets?|they|them|their|other faction)\b|n'?t\b", re.I)
 # "how many ppl r in the faction?" got "the bot does not keep a record of

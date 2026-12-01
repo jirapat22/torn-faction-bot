@@ -10191,7 +10191,7 @@ def test_saved_wiki_pages_answer_the_right_section():
     # Topic gate: one stray word never opens a page.
     assert first('how do i make money in torn?') is None       # "money" sits in a hospital section
     assert 'Best gym for one stat' in first("what's the best gym?")   # Gym page, not the "Best of the Lot" OC
-    assert first('how do i get more energy?') is None           # "Revive energy cost"
+    assert 'Energy' in first('how do i get more energy?')                # Energy page (01/12/2026)
     # Slang reaches the words the page uses.
     assert 'Respect per hit' in first("what's a retal?") and 'Respect per hit' in first('what does ff mean?')
     assert 'Morphine' in first('what does morphine do?')
@@ -10206,7 +10206,7 @@ def test_saved_wiki_pages_answer_the_right_section():
     assert 'how long a war lasts' in first('how long can a ranked war last?')
     assert 'Revive energy cost' in first('how much energy does a revive cost?')
     assert 'Matchmaking' in first('what is a sacrifice match?')        # body-only match
-    assert first('how does travel work in torn?') is None               # not saved: link only
+    assert 'Travel' in first('how does travel work in torn?')            # Travel page (01/12/2026)
 
     # Routing: game questions reach the wiki even with records words in them
     # (chain, war); anything about OUR faction or a moment in time does not.
@@ -10278,8 +10278,9 @@ def test_saved_wiki_pages_answer_the_right_section():
 
     # A Torn topic with nothing saved: the link, not the AI's chat guess.
     async def chatter(session, messages, f, used):
-        return 'Travel unlocks once you reach the required level!', list(messages)
-    ans = asyncio.run(answer_question(None, 'how does travel work in torn?', FactBook('data', roster={}),
+        return 'Stocks unlock once you reach the required level!', list(messages)
+    # (Travel was the example until its page was saved, 01/12/2026.)
+    ans = asyncio.run(answer_question(None, 'how does the stock market work in torn?', FactBook('data', roster={}),
                                       providers=[('fake', chatter)]))
     assert 'wiki.torn.com' in ans.text and 'required level' not in ans.text, ans.text
 
@@ -12515,6 +12516,26 @@ def test_happy_and_faction_wiki_pages():
         text = open(f'features/wiki/{page}.md').read()
         assert '$' not in text and 'xanax' not in text.lower() and '\u2014' not in text, page
 
+def test_energy_racket_travel_outside_hit_pages():
+    """Pat pasted Energy, Racket, Travel and Outside Hit (01/12/2026). Each
+    answers its own questions, "energy refills" is not a Xanax question,
+    "how many items can I carry abroad" is not the live "who's abroad"
+    list, and no page keeps prices, cash outputs or Xanax."""
+    from features.ask_ai import FactBook, mechanics_sections, guard_question, XANAX_REFUSAL, STATUS_NOW_RX, STATUS_PAST_RX
+    fb = FactBook('data', roster={})
+    for q, sec in (('how long is a flight to japan?', 'Flight times'), ('how does early discharge work?', 'Early Discharge'),
+                   ('what does a drugs lab racket give?', 'Racket'), ('how fast does energy regen?', 'energy regen'),
+                   ('how do energy refills work?', 'Refills')):
+        assert sec in str(mechanics_sections(q, fb)[:2]), q
+    assert guard_question('how do energy refills work?', management=False, game=True) is None
+    assert guard_question('how many xanax refills do we get', management=False, game=True) == XANAX_REFUSAL
+    q = 'how many items can i carry abroad?'
+    assert not (STATUS_NOW_RX.search(q) and not STATUS_PAST_RX.search(q))
+    assert STATUS_NOW_RX.search("who's abroad?") and not STATUS_PAST_RX.search("who's abroad?")
+    for page in ('energy', 'racket', 'travel', 'outside_hit'):
+        text = open(f'features/wiki/{page}.md').read()
+        assert '$' not in text and 'xanax' not in text.lower() and '\u2014' not in text, page
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12751,4 +12772,5 @@ if __name__ == '__main__':
     test_gym_requirements_events_window_and_private_part()
     test_attack_wiki_page_answers_attack_questions()
     test_happy_and_faction_wiki_pages()
+    test_energy_racket_travel_outside_hit_pages()
     print('All smoke tests passed.')
