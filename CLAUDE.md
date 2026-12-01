@@ -7,7 +7,7 @@ A Discord bot for a Torn.com faction (Ascended Punks), running on Pat's home Mac
 ## Commands
 
 ```bash
-<py> -m pytest -q tests/          # full suite (242 tests), the one to trust
+<py> -m pytest -q tests/          # full suite (243 tests), the one to trust
 <py> -m pytest -q tests/test_imports.py::test_flytrack_logic   # single test
 <py> tests/test_imports.py        # runs test_imports.py ONLY, see note below
 <py> bot.py                       # run locally (needs .env)
@@ -236,6 +236,7 @@ Anything accumulating per-player needs an explicit retention policy; several fil
 - **Events tab in chat**: the reminder loop saves the Events tab hourly to `data/discord_events.json` (also right after a calendar sync changes it); the `torn_events` tool adds it ("ON OUR DISCORD EVENTS TAB"), so "what time is happy jump?" gets the real scheduled time. Time words ("this week") are not event names; a Torn event the calendar already lists isn't repeated. "Best way to make money" gets the wiki's guides from `guard_question` (`MONEY_HOWTO_RX`), and "what are my stats" is the member card.
 - Typed times (`stamp_times`, audit 28/11/2026): a length needs a length word ("for/lasts/(24h)/24-hour event"; "in 2 days" is not one), weeks count, "today/tomorrow 1pm TCT" are dated, lower-case "tct" is normalised. `event_from_post` takes the end from an "X to Y" line too, and a post with no heading is named from its first line up to the date. `enrich_draft` drops "Normally runs 24 hours" when the draft gives its own length, including the AI's own "normally runs 24 hours" clause. Chat event lines for fixed-start events (Black Friday) use `api_window`'s real 12:00-12:00 window.
 - Posted times use ONE format, `when_tct()` in `utils/helpers.py`: "Saturday 28/11/2026 13:00 TCT (<local>, <countdown>)" (Pat, 27/11/2026). Typed text (chat drafts, the draft's ✏️ Change box, `/announce`) goes through `stamp_times()` (dates a weekday time, adds Ends, stamps); the Change box shows text without the codes (`unstamp_times`).
+- **War availability posts** (Pat, 01/12/2026): the "still no answer" chaser (`poll_chase_post` in wars.py) puts the mentions in the MESSAGE text (mentions inside an embed never ping; the old card pinged nobody), compact on one line, with a link to the poll (`_poll_link`); members not linked to Discord are named in the card with a /register hint. Poll results (`results_text`) say "N of M answered", the top 3 times with local stamps, and a "rough guide" warning under half turnout; names drop the " [torn id]" suffix (`short_name`).
 - User-facing counts use `plural()` / `verb()` from `utils/helpers.py` ("1 member has"), never "member(s) have" (UX audit 14/11/2026, read from the real channels).
 
 - Comments explain **why**, especially the non-obvious constraint a line defends against. Much of this codebase's value is in knowing which failure a guard exists for.

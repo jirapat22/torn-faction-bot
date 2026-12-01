@@ -12566,6 +12566,28 @@ def test_jail_company_crimes_pages():
         text = open(f'features/wiki/{page}.md').read()
         assert '$' not in text and 'xanax' not in text.lower() and '\u2014' not in text, page
 
+def test_availability_results_and_chaser_post():
+    """Pat, 01/12/2026 ("improve war availability"): the chaser's mentions
+    sat inside an embed, so nobody was pinged; the results said "See you all
+    then!" for a time 3 of 30 picked; grid names were cut to "Jahr07 [4530"."""
+    from features.availability import results_text, short_name
+    from features.wars import poll_chase_post
+    summary = {'best_windows': [
+        {'label': 'A', 'date': '21-11-2026', 'start_time': '15:00', 'end_time': '19:00', 'start_unix': 1, 'count': 3},
+        {'label': 'B', 'date': '21-11-2026', 'start_time': '19:00', 'end_time': '23:00', 'start_unix': 2, 'count': 0}]}
+    t = results_text(summary, 5, 30)
+    assert '**5 of 30** answered' in t and '🥇 **A**' in t and '3 people' in t and 'rough guide' in t, t
+    assert '**B**' not in t and 'See you all' not in t
+    assert 'rough guide' not in results_text(summary, 20, 30)
+    assert 'no best time' in results_text({'best_windows': []}, 0, 30)
+    assert short_name('Jahr07 [4530123]') == 'Jahr07' and short_name('Ellanna') == 'Ellanna'
+    silent = [('alantheknife', '1'), ('Ellanna', '2')]
+    content, embed = poll_chase_post(silent, 33, '26h before the war',
+                                     lambda tid: '<@111>' if tid == '1' else None, 'https://discord.com/x')
+    assert '<@111>' in content and '2 of 33' in content and 'https://discord.com/x' in content, content
+    assert '<@' not in embed.description and 'Ellanna' in embed.description and '/register' in embed.description
+    assert '\u2014' not in content + embed.description
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12805,4 +12827,5 @@ if __name__ == '__main__':
     test_energy_racket_travel_outside_hit_pages()
     test_property_education_merits_pages()
     test_jail_company_crimes_pages()
+    test_availability_results_and_chaser_post()
     print('All smoke tests passed.')

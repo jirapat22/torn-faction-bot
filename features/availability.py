@@ -29,6 +29,7 @@ from config import (
 
 
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 # Block labels (A-X for up to 24 blocks)
@@ -87,6 +88,33 @@ def date_to_internal(date_str: str) -> str:
     dt = parse_date(date_str)
     return dt.strftime('%Y-%m-%d')
 
+
+
+def short_name(name):
+    """A Discord display name without the " [3340684]" Torn id the server
+    nicknames carry: in the 12-wide grid "Jahr07 [4530" was all that fit
+    (Pat, 01/12/2026), and the lists read as a wall of numbers."""
+    return re.sub(r'\s*\[\d+\]\s*$', '', name or '') or (name or '')
+
+
+def results_text(summary, answered, eligible=None):
+    """The results card text (Pat, 01/12/2026: "See you all then!" under a
+    best time that 3 people picked, out of 30). Says how many answered, the
+    top 3 times with local-time stamps, and when too few answered for the
+    result to mean much. Pure: tested without Discord."""
+    head = (f'**{answered} of {eligible}** answered.' if eligible else
+            f'**{answered}** answered.')
+    picks = [b for b in (summary or {}).get('best_windows') or [] if b.get('count')]
+    if not answered or not picks:
+        return head + '\nNobody picked any time, so there is no best time.'
+    medals = ['🥇', '🥈', '🥉']
+    lines = [head, '', '**Best times:**']
+    for medal, b in zip(medals, picks):
+        lines.append(f"{medal} **{b['label']}** · {b['date']} {b['start_time']}-{b['end_time']} TCT "
+                     f"(<t:{b['start_unix']}:t>) · {plural(b['count'], 'person', 'people')}")
+    if eligible and answered * 2 < eligible:
+        lines += ['', f'⚠️ Under half answered ({answered} of {eligible}), so treat this as a rough guide.']
+    return '\n'.join(lines)
 
 
 def fit_lines(lines, limit, what='line'):
@@ -503,7 +531,7 @@ class AvailabilityManager:
         for user_ids in (self.data.get(poll_id, {}) or {}).values():
             voted.update(str(u) for u in user_ids)
 
-        missing = [m.display_name for m in role.members
+        missing = [short_name(m.display_name) for m in role.members
                    if not m.bot and str(m.id) not in voted]
         return sorted(missing, key=str.lower)
 
@@ -548,7 +576,7 @@ class AvailabilityManager:
         for uid_str in all_voter_ids:
             member = guild.get_member(int(uid_str)) if guild else None
             if member:
-                voters[uid_str] = member.display_name
+                voters[uid_str] = short_name(member.display_name)
             else:
                 voters[uid_str] = f'ID:{uid_str}'
 
@@ -767,18 +795,12 @@ class AvailabilityManager:
                 timetable = self.generate_timetable(poll_id)
                 grid = self.generate_member_grid(poll_id, guild)
 
-                # Find best window
-                best = summary['best_windows'][0] if summary['best_windows'] else None
-
-                if best and best['count'] > 0:
-                    best_text = (
-                        f"The most common time people are available together will be "
-                        f"**{best['label']}** ({best['date']} <t:{best['start_unix']}:t> / "
-                        f"{best['start_time']}–{best['end_time']} TCT) "
-                        f"with **{best['count']}** members.\n\nSee you all then!"
-                    )
-                else:
-                    best_text = "No members voted in this poll."
+                # How many could have answered: everyone who did, plus the
+                # role holders who did not (None when the role can't be read).
+                voters = {str(u) for uids in (self.data.get(poll_id) or {}).values() for u in uids}
+                missing = self.non_voters(poll_id, guild)
+                eligible = len(voters) + len(missing) if (missing or voters) else None
+                best_text = results_text(summary, len(voters), eligible)
 
                 # Build results embed
                 if summary['start_date'] == summary['end_date']:

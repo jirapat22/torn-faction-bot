@@ -176,6 +176,40 @@ def war_roster(faction_members, war_members=None, attack_stats=None):
     return out
 
 
+def poll_chase_post(silent, roster_size, when_label, mention_for, poll_link=''):
+    """The "still no availability answer" post as (content, embed).
+
+    content holds the real pings (mentions only ping from message text), as
+    one compact line so 28 people don't fill a phone screen; members who
+    never linked Discord can't be pinged and are listed by name in the card.
+    silent is [(torn name, torn id)]."""
+    pings, unlinked = [], []
+    for name, tid in silent:
+        m = mention_for(tid)
+        (pings if m else unlinked).append(m or name)
+    head = f'\u23f0 **Availability poll** \u00b7 {when_label}: {len(silent)} of {roster_size} still to answer'
+    content = head + (f' \U0001f449 {poll_link}' if poll_link else '')
+    body, used = [], len(content)
+    for i, p in enumerate(pings):
+        if used + len(p) + 1 > 1950:
+            body.append(f'+{len(pings) - i} more')
+            break
+        body.append(p)
+        used += len(p) + 1
+    if body:
+        content += '\n' + ' '.join(body)
+    desc = ''
+    if unlinked:
+        desc += ('**Not linked to Discord (no ping):** ' + ', '.join(unlinked)
+                 + '\n-# They need `/register` so the bot can reach them.\n\n')
+    desc += ('Click the blocks you can make on the poll' + (f' ([open it]({poll_link}))' if poll_link else ' above')
+             + '. Answering is what exempts you from the absence strike, even if the answer is "barely on". '
+             'The poll closes **24 hours before the war starts**; after that it counts as no answer.')
+    embed = create_embed(title=f'\u23f0 Still no availability answer \u00b7 {when_label}',
+                         description=desc[:4000], color=EMBED_COLOR_WARNING)
+    return content, embed
+
+
 class WarTracker:
     """Tracks faction wars and provides statistics"""
 
@@ -2757,27 +2791,25 @@ class WarTracker:
             return True
 
         silent.sort(key=lambda x: x[0].lower())
-        lines, used = [], 0
-        for name, tid in silent:
-            who = self._mention_for(tid) or f'**{name}**'
-            line = f'- {who} ({name})' if who.startswith('<@') else f'- {who}'
-            if used + len(line) + 1 > 3400:
-                lines.append(f'- ...and {len(silent) - len(lines)} more')
-                break
-            lines.append(line)
-            used += len(line) + 1
-
-        await channel.send(embed=create_embed(
-            title=f'\u23f0 Still no availability answer \u00b7 {when_label}',
-            description=(f'**{len(silent)} of {len(roster)}** have not answered '
-                         f'the poll above.\n\n' + '\n'.join(lines)
-                         + '\n\n-# Answering is what exempts you from the '
-                           'absence strike. Say so even if the answer is '
-                           '"barely on". The poll closes **24 hours before '
-                           'the war starts**, as the rules say - after that '
-                           'it is a no-answer.'),
-            color=EMBED_COLOR_WARNING))
+        text, embed = poll_chase_post(silent, len(roster), when_label, self._mention_for,
+                                      self._poll_link(war_id))
+        # The mentions go in the message itself: Discord never pings from
+        # inside an embed, so the old card (all 28 names in the embed) pinged
+        # nobody (Pat's screenshot, 01/12/2026).
+        await channel.send(content=text, embed=embed,
+                           allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
         return True
+
+    def _poll_link(self, war_id):
+        """Jump link to this war's availability poll, or ''."""
+        am = getattr(self, 'availability_manager', None)
+        for poll in (getattr(am, 'polls', None) or {}).values():
+            if str(poll.get('war_id')) == str(war_id) and poll.get('message_id') and poll.get('channel_id'):
+                ch = self.bot.get_channel(poll['channel_id']) if self.bot else None
+                gid = getattr(getattr(ch, 'guild', None), 'id', None)
+                if gid:
+                    return f"https://discord.com/channels/{gid}/{poll['channel_id']}/{poll['message_id']}"
+        return ''
 
     async def check_revive_status(self):
         """
