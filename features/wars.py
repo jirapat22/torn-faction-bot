@@ -263,6 +263,56 @@ def poll_chase_post(silent, roster_size, when_label, mention_for, poll_link=''):
     return content, embed
 
 
+def orbit_war_status(rankedwars, now, our_faction_id):
+    """
+    One-line war state for Orbit's home screen (Pat, 02/12/2026), so the Game
+    bubble can glow while a ranked war is on or about to start.
+
+    Pure, so it is tested without Torn. Same None-vs-empty contract as the rest
+    of the bot: rankedwars None means "could not read Torn" and comes back as
+    state 'unknown', never as 'none', so Orbit doesn't confidently say "no war"
+    during a Torn outage.
+
+    Returns {'state': 'active'|'upcoming'|'none'|'unknown', ...}; active and
+    upcoming also carry war_id, start (unix), enemy, and for active the two
+    scores and the target.
+    """
+    if rankedwars is None:
+        return {'state': 'unknown'}
+
+    def enemy_and_scores(war_data):
+        enemy, ours, theirs = None, None, None
+        for fid, f in (war_data.get('factions') or {}).items():
+            if str(fid) == str(our_faction_id):
+                ours = f.get('score')
+            else:
+                enemy, theirs = f.get('name'), f.get('score')
+        return enemy, ours, theirs
+
+    active, upcoming = None, None
+    for war_id, war_data in rankedwars.items():
+        war = war_data.get('war') or {}
+        start = war.get('start') or 0
+        end = war.get('end') or 0
+        if start and start <= now and (not end or end > now):
+            active = (str(war_id), war_data, start)
+        elif start > now and not end:
+            if upcoming is None or start < upcoming[2]:
+                upcoming = (str(war_id), war_data, start)
+
+    if active:
+        war_id, war_data, start = active
+        enemy, ours, theirs = enemy_and_scores(war_data)
+        return {'state': 'active', 'war_id': war_id, 'start': start, 'enemy': enemy,
+                'our_score': ours, 'their_score': theirs,
+                'target': (war_data.get('war') or {}).get('target')}
+    if upcoming:
+        war_id, war_data, start = upcoming
+        enemy, _, _ = enemy_and_scores(war_data)
+        return {'state': 'upcoming', 'war_id': war_id, 'start': start, 'enemy': enemy}
+    return {'state': 'none'}
+
+
 class WarTracker:
     """Tracks faction wars and provides statistics"""
 

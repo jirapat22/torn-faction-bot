@@ -173,9 +173,25 @@ async def _start_healthcheck_server():
         }
         return web.json_response(body, status=200 if all_running else 503)
 
+    async def handle_orbit(request):
+        # Orbit's home screen asks this once per page load (Pat, 02/12/2026) to
+        # light the Game bubble during a ranked war. Docker network only (Orbit
+        # calls http://apexpunk:<PORT>/orbit); the port isn't public through the
+        # tunnel. Reuses the cached rankedwars read (~30 s), so a page load costs
+        # at most one Torn call. Never 500s: anything wrong reads as 'unknown'.
+        from features.wars import orbit_war_status
+        try:
+            rankedwars = await war_tracker._fetch_rankedwars() if war_tracker else None
+            war = orbit_war_status(rankedwars, int(time.time()), TORN_FACTION_ID)
+        except Exception as e:
+            logger.warning(f'Orbit war status failed: {e}')
+            war = {'state': 'unknown'}
+        return web.json_response({'war': war})
+
     app = web.Application()
     app.router.add_get('/', handle)
     app.router.add_get('/health', handle)
+    app.router.add_get('/orbit', handle_orbit)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, '0.0.0.0', port)

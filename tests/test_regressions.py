@@ -139,3 +139,29 @@ def test_dates_dont_let_made_up_numbers_through():
     assert unsupported_numbers("The war on the 16th: Bob made 12 hits.", facts) == []
     assert unsupported_numbers("On 16 Nov Bob defended 4 times.", facts) == []
     assert unsupported_numbers("On the 17th Bob made 12.", facts) == ["17th"]
+
+
+def test_orbit_war_status_never_says_no_war_when_torn_is_down():
+    # Orbit's Game bubble reads this (02/12/2026). None = Torn unreadable, which
+    # must stay 'unknown': a confident 'none' during an outage is the
+    # None-vs-empty trap this repo has already paid for twice.
+    from features.wars import orbit_war_status
+    us = 111
+    now = 1_000_000
+    assert orbit_war_status(None, now, us) == {'state': 'unknown'}
+    assert orbit_war_status({}, now, us) == {'state': 'none'}
+
+    def war(start, end, ours=0, theirs=0):
+        return {'war': {'start': start, 'end': end, 'target': 3000},
+                'factions': {str(us): {'name': 'Ascended Punks', 'score': ours},
+                             '222': {'name': 'Enemy', 'score': theirs}}}
+
+    # A finished war is 'none'.
+    assert orbit_war_status({'1': war(now - 9000, now - 100)}, now, us)['state'] == 'none'
+    # The soonest upcoming war wins, enemy named.
+    up = orbit_war_status({'1': war(now + 9000, 0), '2': war(now + 500, 0)}, now, us)
+    assert up == {'state': 'upcoming', 'war_id': '2', 'start': now + 500, 'enemy': 'Enemy'}
+    # An active war beats an upcoming one, with both scores the right way round.
+    act = orbit_war_status({'1': war(now + 500, 0), '2': war(now - 60, 0, 120, 80)}, now, us)
+    assert act['state'] == 'active' and act['war_id'] == '2'
+    assert (act['our_score'], act['their_score'], act['target']) == (120, 80, 3000)
