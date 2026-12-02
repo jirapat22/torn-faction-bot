@@ -822,7 +822,7 @@ async def setup_verification_commands(bot, verification_system: VerificationSyst
                     logger.error(f'Prune failed for {did}: {e}')
             logger.info(f'Verification prune: cleared {cleared} dead record(s)')
             await interaction.followup.send(embed=create_embed(
-                title=f'\u2705 Cleared {cleared} dead record(s)',
+                title=f'\u2705 Cleared {plural(cleared, "dead record")}',
                 description=(f'{listing}\n\n'
                              f'-# **{len(verification_system.verified_users)}** '
                              f'records left. Nobody in the server was affected: '
