@@ -206,6 +206,14 @@ def enemy_lines(report, heat_row):
         have = report.get('total_checks', 0) if report else 0
         return f'Not enough data yet ({plural(have, "check")}; needs a few hours of watching).'
     out = []
+    seen = report.get('last_seen_ts')
+    if report.get('inactive'):
+        return ('😴 **Inactive:** offline on every check' + (f', last seen <t:{seen}:R>' if seen else '')
+                + f" · {report['duration_hours']:.0f}h watched. Probably not playing right now.\n" + heat_row)
+    if report.get('too_little'):
+        out.append(f"⏳ Only {report.get('hours_covered', 0)}/24 hours seen so far, too early for a sleep pattern.")
+    if seen:
+        out.append(f'🕒 Last seen <t:{seen}:R>')
     if report.get('estimated_tz'):
         out.append(f"🌍 Likely **{report['estimated_tz']}**")
     sw = report.get('sleep_window')
@@ -232,7 +240,8 @@ def report_embed(manager, ids, label):
         return None
     embed = create_embed(title=f'📊 Scouting report · {label}',
                          description='', color=EMBED_COLOR_WARNING)
-    usable = [r for _, r in reports if r.get('total_checks', 0) >= 8]
+    usable = [r for _, r in reports if r.get('total_checks', 0) >= 8 and not r.get('inactive')
+              and not r.get('too_little')]
     best = best_hit_window(usable)
     lines = []
     if best and usable:

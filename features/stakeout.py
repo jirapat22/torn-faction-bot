@@ -53,6 +53,9 @@ MAX_HISTORY_RECORDS = 700
 # suggestion card runs until that war starts (features/stakeout_suggest.py),
 # so it may go longer, up to a week.
 MAX_HOURS_MANUAL = 48
+# Hours of the 24h clock that must have been checked before a sleep window or
+# timezone is guessed (Steamed_Yams got a timezone from 5 hours seen).
+MIN_HOURS_FOR_PATTERN = 12
 MAX_HOURS_WAR = 168
 
 # Timezone offsets for estimation (UTC offset in hours)
@@ -529,6 +532,26 @@ class StakeoutManager:
             [h for h, _ in danger_windows if hour_stats[h]['online_p'] >= 0.55]
         )
 
+        # When they last did anything, from Torn's own last-action time: an
+        # offline/idle check carries "minutes since last action" (extra), an
+        # online one means right then. Steamed_Yams (02/12/2026) was offline
+        # on all 15 checks, last action 41h earlier, and the report still
+        # guessed a sleep window and "UTC+7 (Thailand)" from 3.5h of nothing.
+        seen = []
+        for r in history:
+            if r.get('status') == STATUS_ONLINE:
+                seen.append(r['timestamp'])
+            elif r.get('status') in (STATUS_OFFLINE, STATUS_IDLE) and isinstance(r.get('extra'), (int, float)):
+                seen.append(r['timestamp'] - r['extra'] * 60)
+        last_seen_ts = int(max(seen)) if seen else None
+        on_checks = sum(1 for r in history if r.get('status') in (STATUS_ONLINE, STATUS_IDLE))
+        # Inactive: never online while watched AND no action since watching began.
+        inactive = on_checks == 0 and (last_seen_ts is None or last_seen_ts < history[0]['timestamp'])
+        # A pattern needs about half a day of the clock seen at least once.
+        too_little = sum(1 for h in range(24) if hourly_total.get(h, 0) > 0) < MIN_HOURS_FOR_PATTERN
+        if inactive or too_little or on_checks == 0:
+            sleep_window = peak_online_window = None
+
         estimated_tz = self._estimate_timezone(sleep_window)
 
         # Calculate overall stats
@@ -575,6 +598,9 @@ class StakeoutManager:
             'safe_blocks': safe_blocks,
             'danger_blocks': danger_blocks,
             'estimated_tz': estimated_tz,
+            'last_seen_ts': last_seen_ts,
+            'inactive': inactive,
+            'too_little': too_little,
             'online_pct': online_pct,
             'weekday_online_pct': weekday_online_pct,
             'weekend_online_pct': weekend_online_pct,
@@ -1244,6 +1270,22 @@ async def setup_stakeout_commands(bot, manager: StakeoutManager, enemy_group):
                 value=f"**{least_active[0]}** ({least_active[1]:.0f}% online)",
                 inline=True
             )
+
+        if report.get('last_seen_ts'):
+            embed.add_field(name='Last seen', value=f"<t:{report['last_seen_ts']}:R> (<t:{report['last_seen_ts']}:f>)",
+                            inline=True)
+        if report.get('inactive'):
+            embed.add_field(
+                name='😴 Inactive',
+                value=(f"Offline on every check so far, and no action since watching began. "
+                       f"No sleep or timezone pattern can be read from that; likely not playing right now."),
+                inline=False)
+        elif report.get('too_little'):
+            embed.add_field(
+                name='⏳ Not enough data yet',
+                value=(f"Only {report.get('hours_covered', 0)} of 24 hours seen. Sleep window and timezone "
+                       f"need at least {MIN_HOURS_FOR_PATTERN}; keep the stakeout running."),
+                inline=False)
 
         # PRIMARY OUTPUT 1: peak-online window (avoid chaining here)
         peak = report.get('peak_online_window')

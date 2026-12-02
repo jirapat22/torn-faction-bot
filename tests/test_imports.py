@@ -12696,6 +12696,27 @@ def test_scouting_watch_length_pick_and_report():
     assert len(emb.fields) == 2 and emb.fields[0].name == 'Big [111]' and 'Usually off' in emb.fields[0].value
     assert report_embed(m, ['999'], 'Foes') is None
 
+def test_stakeout_report_inactive_and_last_seen():
+    """Steamed_Yams (02/12/2026): offline on all 15 checks, last action 41h
+    earlier, and the report still claimed a sleep window and "UTC+7
+    (Thailand)". Last seen now comes from Torn's last-action minutes, an
+    inactive target gets no pattern, and under 12 hours seen gets none either."""
+    from features.stakeout import StakeoutManager
+    from features.stakeout_suggest import enemy_lines
+    m = StakeoutManager.__new__(StakeoutManager)
+    m.stakeouts = {}
+    t0 = 1_800_000_000
+    m.history = {'1': [{'timestamp': t0 + i * 900, 'hour': ((t0 + i * 900) // 3600) % 24, 'weekday': 2, 'name': 'Yams',
+                        'status': 'offline', 'extra': 2400 + i * 15} for i in range(57)]}
+    r = m.generate_report('1')
+    assert r['inactive'] and r['sleep_window'] is None and r['estimated_tz'] is None, r
+    assert abs(r['last_seen_ts'] - (t0 - 2400 * 60)) < 2
+    assert 'Inactive' in enemy_lines(r, 'HEAT') and 'last seen' in enemy_lines(r, 'HEAT')
+    m.history['2'] = [{'timestamp': t0 + i * 900, 'hour': ((t0 + i * 900) // 3600) % 24, 'weekday': 2, 'name': 'Short',
+                       'status': 'online' if i % 3 else 'offline', 'extra': 5} for i in range(15)]
+    r2 = m.generate_report('2')
+    assert r2['too_little'] and not r2['inactive'] and r2['estimated_tz'] is None, r2
+
 if __name__ == '__main__':
     test_faction_facts_from_pat()
     test_all_modules_import()
@@ -12938,4 +12959,5 @@ if __name__ == '__main__':
     test_availability_results_and_chaser_post()
     test_war_pings_in_text_and_stakeout_watch_all()
     test_scouting_watch_length_pick_and_report()
+    test_stakeout_report_inactive_and_last_seen()
     print('All smoke tests passed.')
