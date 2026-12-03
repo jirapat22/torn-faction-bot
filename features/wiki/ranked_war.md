@@ -1,7 +1,7 @@
 # Ranked War
 Source: https://wiki.torn.com/wiki/Ranked_War
-Saved: 22/11/2026
-Keywords: rw, ranked, matchmaking, enlist, enlisting, rank, ranks, division, diamond, platinum, gold, silver, bronze, target score, target, war score, rewards, caches, template, templates, sacrifice, forfeit, roster lock, recruit, recruits
+Saved: 22/11/2026 (templates updated 03/12/2026)
+Keywords: rw, ranked, matchmaking, enlist, enlisting, rank, ranks, division, diamond, platinum, gold, silver, bronze, target score, target, war score, rewards, caches, template, templates, war template, war mode, war modes, war condition, war conditions, special rules, tug of war, day war, one day war, frying pan, frying pans, sacrifice, forfeit, roster lock, recruit, recruits
 
 ## What a ranked war is (how it works)
 Ranked warring is a warring mode where factions fight one another 1v1 to move up through ranked tiers and earn rewards. It is a "tug of war": each side attacks members of the other to gain score, and the first to cross the target net score wins.
@@ -26,8 +26,19 @@ Factions can prefer weekday (Thursday or Friday) or weekend (Saturday) wars. If 
 
 Sacrifice matches: a very strong faction with no fair opponent is sometimes given one it outclasses. The aim is that a faction is on the receiving end less than 5% of the time, with a long protection period after. Unmatched weeks happen by design, and an unmatched faction goes to the front of the queue the following weeks.
 
-## War templates
-Since 03/11/2026, a weekly Template can change one thing about that week's ranked wars for every enlisted faction: either the War Mode (what you chase and how the war ends) or one Condition (e.g. what a hit is worth). The Enlistment Panel shows next week's template once the previous enlistment closes. Known templates: 50% reduced score requirement; Day War (if no one reaches the target in 24 hours, the higher score wins).
+## War templates, war modes and special rules (how it works)
+Since 03/11/2026, Torn uses a weekly Template: the rule set for that week's ranked wars, for every enlisted faction. A Template is one War Mode plus any Conditions (special rules).
+- War Mode: what you chase (e.g. the target score) and how the war ends. The normal mode is "Tug of War": the first side to lead by the target net score wins.
+- Condition: changes one thing inside the mode (what a hit is worth, what's allowed); everything else works as usual.
+For now every Template makes exactly ONE change: it swaps the War Mode, or adds one Condition.
+Where to see it: Faction page, RANK tab, the small icon at the bottom-left of the war box shows the mode (e.g. "Tug of War"). The Enlistment Panel shows next week's template once the previous week's enlistment is finished.
+
+## Known templates (which war modes are there)
+- Tug of War: the normal ranked war (first to the target lead wins).
+- 50% reduced score requirement: the target is halved.
+- Day War: if no faction reaches the target within 24 hours, the higher score wins.
+- Frying Pans only: all damage in attacks must be dealt with Frying Pans, and the target is halved.
+The wiki adds new templates as they become known.
 
 ## Ranks and divisions
 Five ranks, each with four divisions: Bronze (about 30% of ranked factions), Silver (25%), Gold (20%), Platinum (15%), Diamond (10%). Rank and division come from your faction rating position among all factions, re-checked after every war. Diamond needs at least 75 members. Diamond factions also hold a numbered position: beating a faction with a better position takes it, and the loser drops one.

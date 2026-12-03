@@ -10207,13 +10207,16 @@ def test_saved_wiki_pages_answer_the_right_section():
     assert 'Revive energy cost' in first('how much energy does a revive cost?')
     assert 'Matchmaking' in first('what is a sacrifice match?')        # body-only match
     assert 'Travel' in first('how does travel work in torn?')            # Travel page (01/12/2026)
+    # War templates (Pat pasted the updated Ranked War page, 03/12/2026)
+    assert 'Known templates' in ' '.join(t.find_wiki('how does frying pans only work?', pages))
+    assert 'war modes' in ' '.join(t.find_wiki('what is tug of war?', pages))
 
     # Routing: game questions reach the wiki even with records words in them
     # (chain, war); anything about OUR faction or a moment in time does not.
     import asyncio
     from features.ask_ai import FactBook, answer_question, mechanics_sections
     fb = FactBook('data', roster={})
-    for q in ['how does chaining work?', 'how long can a ranked war last?', 'what is early discharge?',
+    for q in ['what war modes are there?', 'how does the war template work?', 'how does chaining work?', 'how long can a ranked war last?', 'what is early discharge?',
               'how do i get out of hosp fast?', 'why did my revive fail?', 'which ocs need a hand drill?',
               'how is ranked war score calculated?', 'when does matchmaking happen?']:
         assert mechanics_sections(q, fb), q

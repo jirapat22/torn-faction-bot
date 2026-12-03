@@ -2403,6 +2403,8 @@ MECH_RX = re.compile(r"\bhow (?:does|do|is|are)\b[^?\n]*\bwork|\bhow (?:do|does|
                      r"\bwhat (?:is|are|does|do)\b|\bwhat'?s\b|\bexplain\b|\btell me about\b|\bhow to\b|"
                      r"\bwhat (?:items?|tools?|roles?|level|happens)\b|\bwhich\b|\bwhen (?:does|do|is|are)\b|"
                      r"\bdoes\b[^?\n]*\bcount\b|^\s*why\b|\bcan (?:i|you|a|an|people|someone)\b|\bis it\b|"
+                     # "what war modes are there?" (03/12/2026) never said "what are"
+                     r"\bwhat\b[^?\n]{0,25}\bare there\b|"
                      r"\bmeaning of\b|\bstand for\b|\bbest\b[^?\n]{0,20}\bgyms?\b|\bgyms?\b[^?\n]{0,15}\bbest\b", re.I)
 # Anything pointing at OUR faction, a moment in time, or a result is a
 # records question, never a wiki one ("what's the chain at?", "what is our
