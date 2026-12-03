@@ -12720,7 +12720,46 @@ def test_stakeout_report_inactive_and_last_seen():
     r2 = m.generate_report('2')
     assert r2['too_little'] and not r2['inactive'] and r2['estimated_tz'] is None, r2
 
+def test_war_mode_live():
+    """'What's the war mode this week?' is answered live from Torn's ranked war
+    template, with where to check it in game (Pat, 03/12/2026)."""
+    import asyncio
+    import features.ask_ai as a
+    from utils import torn_api
+    assert a.is_war_mode_now("what's the war mode this week")
+    assert a.is_war_mode_now('any special rules for this war?')
+    assert not a.is_war_mode_now('what war modes are there?')        # wiki
+    assert not a.is_war_mode_now('how does day war work?')            # wiki
+    data = {'wars': {'ranked': {'template': {'mode': 'Tug of War', 'rules': []}, 'winner': None,
+                                'factions': [{'id': 1, 'name': 'Us'}, {'id': 2, 'name': 'Primeval'}]}}}
+    card = a.war_mode_answer(data, 1)
+    assert '**Tug of War**' in card and 'Primeval' in card and 'none' in card and 'RANK' in card
+    data['wars']['ranked']['template'] = {'mode': 'Day War', 'rules': [{'name': 'Frying Pans only'}]}
+    assert '⚠️ **Special rules:** Frying Pans only' in a.war_mode_answer(data, 1)
+    assert "isn't answering" in a.war_mode_answer(None) and 'RANK' in a.war_mode_answer(None)
+    assert 'No ranked war' in a.war_mode_answer({'wars': {'ranked': None}})
+
+    # The whole chat flow reaches it (not the rulebook, not the AI).
+    class Live:
+        pass
+    fb = a.FactBook('data', roster={})
+    fb.live_tools = Live()
+    old = torn_api._make_api_request
+    async def fake(endpoint, params=None, use_personal_key=False, cache_seconds=None):
+        assert 'faction/wars' in endpoint
+        return {'wars': {'ranked': {'template': {'mode': 'Tug of War', 'rules': []}, 'winner': None,
+                                    'factions': [{'id': 2, 'name': 'Primeval'}]}}}
+    torn_api._make_api_request = fake
+    try:
+        for q in ["what's the war mode this week?", 'are there special rules for the war?']:
+            ans = asyncio.run(a.answer_question(None, q, fb, providers=[]))
+            assert ans.provider == 'bot' and 'Tug of War' in ans.text, (q, ans.text)
+    finally:
+        torn_api._make_api_request = old
+
+
 if __name__ == '__main__':
+    test_war_mode_live()
     test_faction_facts_from_pat()
     test_all_modules_import()
     test_helper_signatures()

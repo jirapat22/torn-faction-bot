@@ -3312,6 +3312,60 @@ WAR_PAST_RX = re.compile(r"\b(?:last|previous|ago|history|rules?|calculat\w*|wor
                          r"did|vs|against)\b|\bwars\b", re.I)
 
 
+# "What's the war mode this week?" (Pat, 03/12/2026): Torn's weekly ranked war
+# template (mode + special rules, since 03/11/2026) is in v2 faction/wars, so
+# the bot answers live and shows where to check it in game. "What war modes
+# are there?" / "how does day war work?" stay with the saved wiki page.
+WAR_MODE_RX = re.compile(r"\b(?:war|rw)\s+(?:mode|template|conditions?)\b|\b(?:mode|template)\b[^?\n]{0,25}\b(?:war|rw)\b|"
+                         r"\bspecial rules?\b[^?\n]{0,25}\b(?:war|rw)\b|\b(?:war|rw)\b[^?\n]{0,25}\bspecial rules?\b", re.I)
+WAR_MODE_HOW_RX = re.compile(r"\bmodes\b|\btemplates\b|\bhow (?:does|do|is)\b|\bexplain\b|"
+                             r"\bwhat (?:is|are) (?:a|an)\b|\bworks?\b|\bwhich (?:modes|templates)\b", re.I)
+MODE_MEANING = {
+    'tug of war': 'the normal ranked war: first side to lead by the target wins',
+    'day war': 'if nobody hits the target in 24 hours, the higher score wins',
+}
+WAR_MODE_WHERE = ('📍 Check it yourself: Faction page → **RANK** tab → the small icon at the bottom-left '
+                  'of the war box (tap or hover it).\nNot sure what it means? Ask management 🫡')
+
+
+def is_war_mode_now(question):
+    q = question or ''
+    return bool(WAR_MODE_RX.search(q) and not WAR_MODE_HOW_RX.search(q))
+
+
+def _rule_text(rule):
+    """A special rule as words; Torn's shape for these isn't documented yet."""
+    if isinstance(rule, dict):
+        return str(rule.get('name') or rule.get('title') or rule.get('description') or
+                   ', '.join(f'{k}: {v}' for k, v in rule.items()))
+    return str(rule)
+
+
+def war_mode_answer(data, our_id=None):
+    """Card for 'what's the war mode?' from v2 faction/wars (None = Torn down)."""
+    if data is None:
+        return "Torn isn't answering right now, so I can't read the war mode 🤷\n" + WAR_MODE_WHERE
+    ranked = ((data.get('wars') or {}).get('ranked') or {}) if isinstance(data, dict) else {}
+    if not ranked or ranked.get('winner'):
+        return ("No ranked war is set right now, so there's no mode to show yet. Torn shows next week's "
+                "mode on the RANK tab once enlistment closes.\n" + WAR_MODE_WHERE)
+    tpl = ranked.get('template') or {}
+    mode = str(tpl.get('mode') or '').strip()
+    rules = [_rule_text(r) for r in (tpl.get('rules') or []) if r]
+    from config import TORN_FACTION_ID
+    ours = int(our_id if our_id is not None else TORN_FACTION_ID or 0)
+    enemy = next((f.get('name') for f in ranked.get('factions') or [] if f.get('id') != ours), None)
+    head = f"This war{f' vs **{enemy}**' if enemy else ''}: "
+    if not mode:
+        head += "Torn didn't say which mode 🤷"
+    else:
+        meaning = MODE_MEANING.get(mode.lower())
+        head += f"**{mode}**" + (f" ({meaning})" if meaning else '')
+    lines = ['Checked Torn just now 👀', '', '⚔️ ' + head]
+    lines.append('⚠️ **Special rules:** ' + '; '.join(rules) if rules else 'Special rules: none, normal war rules 👍')
+    return '\n'.join(lines) + '\n\n' + WAR_MODE_WHERE
+
+
 # "tw status", "how's the territory war?", "are we in a territory war?":
 # answered by the bot from the territory tracker (features/territory.py),
 # no AI. How-it-works questions are left to the wiki path.
@@ -3401,6 +3455,7 @@ def _has_shortcut(part, facts, history=None):
                 or FACTION_SIZE_RX.search(part)
                 or (WAR_NOW_RX.search(part) and not WAR_PAST_RX.search(part))
                 or is_tw_now(part)
+                or is_war_mode_now(part)
                 or (STRIKES_LIST_RX.search(part) and not names_in(part, facts))
                 or _is_canned(part))
 
@@ -3646,6 +3701,12 @@ async def _answer_question(session, question, facts, history=None, earlier_facts
     if is_tw_now(question) and tracker is not None and not in_draft and not ANNOUNCE_RX.search(question) \
             and not (management and ACTION_RX.search(question)):
         text = tracker.status_text()
+        return Answer(text, 'bot', text, True, 0)
+    if is_war_mode_now(question) and getattr(facts, 'live_tools', None) is not None and not in_draft \
+            and not ANNOUNCE_RX.search(question):
+        from utils import torn_api
+        data = await torn_api._make_api_request('v2/faction/wars', cache_seconds=60)
+        text = war_mode_answer(data)
         return Answer(text, 'bot', text, True, 0)
     nxt = bool(WAR_NEXT_RX.search(question)) and not re.search(r'\b(?:last|previous|ago|history|rules?)\b', question, re.I)
     if (nxt or WAR_NOW_RX.search(question) and not WAR_PAST_RX.search(question)) \
