@@ -12569,6 +12569,48 @@ def test_jail_company_crimes_pages():
         text = open(f'features/wiki/{page}.md').read()
         assert '$' not in text and 'xanax' not in text.lower() and '\u2014' not in text, page
 
+def test_availability_menu_adds_and_personal_copy_untick():
+    """
+    Pat 04/12/2026: on the shared day menu, picking A, then B, dropped A (each
+    pick REPLACED the day) and there was no way to untick. Now the shared menu
+    only ADDS, and the reply's personal menu is pre-ticked so a member can
+    untick or clear; that one replaces (they can see their own ticks there).
+    """
+    from features.availability import AvailabilityManager, my_day_text
+
+    m = AvailabilityManager.__new__(AvailabilityManager)
+    m.data = {}
+    m.polls = {}
+    POLL = 'p1'
+    day = [1, 2, 3]
+    blocks = [{'id': 1, 'label': 'A', 'start_time': '18:00', 'end_time': '22:00'},
+              {'id': 2, 'label': 'B', 'start_time': '22:00', 'end_time': '02:00'},
+              {'id': 3, 'label': 'C', 'start_time': '02:00', 'end_time': '06:00'}]
+
+    # Shared menu: A, then B -> both kept. Picking A again doesn't double-add.
+    m.add_day_availability(POLL, ['1'], 'u1')
+    m.add_day_availability(POLL, ['2'], 'u1')
+    m.add_day_availability(POLL, ['1'], 'u1')
+    assert m.user_day_picks(POLL, day, 'u1') == {'1', '2'}, m.data
+    assert m.data[POLL]['1'] == ['u1']
+
+    # Personal copy: untick A -> only B left; another member is untouched.
+    m.add_day_availability(POLL, ['1'], 'u2')
+    m.set_day_availability(POLL, day, ['2'], 'u1')
+    assert m.user_day_picks(POLL, day, 'u1') == {'2'}
+    assert m.user_day_picks(POLL, day, 'u2') == {'1'}
+
+    # Clear this day.
+    m.set_day_availability(POLL, day, [], 'u1')
+    assert m.user_day_picks(POLL, day, 'u1') == set()
+
+    # The reply says what they're down for, in order, with times.
+    text = my_day_text('05-12-2026', blocks, {'2', '1'})
+    assert "down for **A, B**" in text and '18:00\u201322:00 \u00b7 22:00\u201302:00' in text, text
+    assert 'Untick' in text
+    assert "not down for any slot" in my_day_text('05-12-2026', blocks, set())
+
+
 def test_availability_results_and_chaser_post():
     """Pat, 01/12/2026 ("improve war availability"): the chaser's mentions
     sat inside an embed, so nobody was pinged; the results said "See you all
@@ -12999,6 +13041,7 @@ if __name__ == '__main__':
     test_property_education_merits_pages()
     test_jail_company_crimes_pages()
     test_availability_results_and_chaser_post()
+    test_availability_menu_adds_and_personal_copy_untick()
     test_war_pings_in_text_and_stakeout_watch_all()
     test_scouting_watch_length_pick_and_report()
     test_stakeout_report_inactive_and_last_seen()

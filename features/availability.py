@@ -316,6 +316,29 @@ class AvailabilityManager:
                 holders.remove(uid)
         return len(chosen)
 
+    def add_day_availability(self, poll_id: str, chosen_ids, user_id) -> None:
+        """
+        ADD `chosen_ids` to what the member already picked (never removes).
+
+        The shared day menu always starts blank (it's one message for everyone,
+        so Discord can't show one member's own ticks on it). When it REPLACED the
+        day, picking B after A silently dropped A (Pat, 04/12/2026). So the shared
+        menu only adds; removing happens in the member's own pre-ticked copy.
+        """
+        if poll_id not in self.data:
+            self.data[poll_id] = {}
+        uid = str(user_id)
+        for c in chosen_ids or ():
+            holders = self.data[poll_id].setdefault(str(c), [])
+            if uid not in holders:
+                holders.append(uid)
+
+    def user_day_picks(self, poll_id: str, day_block_ids, user_id) -> set:
+        """The block ids (as strings) this member is down for, out of one day's blocks."""
+        uid = str(user_id)
+        day = self.data.get(poll_id, {})
+        return {str(b) for b in day_block_ids if uid in day.get(str(b), [])}
+
     ROSTER_FIELD = "\U0001f9cd Who's in"
 
     # How many blocks the summary shows. A 24-block poll listing every block
@@ -993,8 +1016,9 @@ class DaySelect(discord.ui.Select):
 
     Replaces buttons because a 24-block poll meant 24 clicks and 24
     confirmations. The ticks always start empty: a poll message is shared by
-    everyone, so Discord cannot pre-tick one viewer's own picks on it. That
-    is why the confirmation says the day was replaced rather than added to.
+    everyone, so Discord cannot pre-tick one viewer's own picks on it. So a
+    pick here only ADDS (04/12/2026), and the reply carries the member's own
+    pre-ticked copy of the menu, where they can untick or clear.
     """
 
     def __init__(self, manager, poll_id, date, day_blocks, verified_role_name):
@@ -1034,50 +1058,23 @@ class DaySelect(discord.ui.Select):
             return
 
         try:
-            ids = [b['id'] for b in self.day_blocks]
-            n = self.manager.set_day_availability(
-                self.poll_id, ids, self.values, interaction.user.id)
+            # ADD to their picks (see add_day_availability), then answer with a
+            # personal copy of this day's menu that shows what they're down for.
+            self.manager.add_day_availability(self.poll_id, self.values, interaction.user.id)
             await self.manager.save_data()
 
             # Refresh every menu's counts, not just this one: another member
             # may have answered since this message was last drawn.
-            for item in self.view.children:
-                if isinstance(item, DaySelect):
-                    for opt in item.options:
-                        c = self.manager.get_block_count(self.poll_id, opt.value)
-                        opt.description = f'{c} going' if c else 'nobody yet'
-
-            embed = None
-            if interaction.message and interaction.message.embeds:
-                embed = interaction.message.embeds[0]
-                roster = self.manager.build_roster(self.poll_id, interaction.guild)
-                if roster:
-                    idx = next((i for i, f in enumerate(embed.fields)
-                                if f.name == AvailabilityManager.ROSTER_FIELD), None)
-                    if idx is None:
-                        embed.add_field(name=AvailabilityManager.ROSTER_FIELD,
-                                        value=roster, inline=False)
-                    else:
-                        embed.set_field_at(idx, name=AvailabilityManager.ROSTER_FIELD,
-                                           value=roster, inline=False)
-
+            refresh_counts(self.manager, self.poll_id, self.view)
+            embed = refreshed_embed(self.manager, self.poll_id, interaction.message, interaction.guild)
             if embed is not None:
                 await interaction.response.edit_message(embed=embed, view=self.view)
             else:
                 await interaction.response.edit_message(view=self.view)
 
-            chosen = [b for b in self.day_blocks if str(b['id']) in set(self.values)]
-            if chosen:
-                times = ' · '.join(
-                    f"{b['start_time']}–{b['end_time']}" for b in chosen)
-                msg = (f"✅ **{self.date}** set: "
-                       f"{', '.join(b['label'] for b in chosen)}\n"
-                       f"`{times} TCT`\n"
-                       f"-# This replaced your earlier picks for {self.date}.")
-            else:
-                msg = (f"❌ **{self.date}**: marked you down for nothing.\n"
-                       f"-# This cleared your earlier picks for {self.date}.")
-            await interaction.followup.send(msg, ephemeral=True)
+            msg, view = my_day_reply(self.manager, self.poll_id, self.date, self.day_blocks,
+                                     self.verified_role_name, interaction.user.id)
+            await interaction.followup.send(msg, view=view, ephemeral=True)
 
         except discord.NotFound:
             await interaction.response.send_message(
@@ -1087,6 +1084,131 @@ class DaySelect(discord.ui.Select):
             if not interaction.response.is_done():
                 await interaction.response.send_message(
                     'Something went wrong. Please try again.', ephemeral=True)
+
+
+def refresh_counts(manager, poll_id, view) -> None:
+    """Every day menu on a poll view shows fresh 'N going' counts."""
+    if view is None:
+        return
+    for item in view.children:
+        if isinstance(item, DaySelect):
+            for opt in item.options:
+                c = manager.get_block_count(poll_id, opt.value)
+                opt.description = f'{c} going' if c else 'nobody yet'
+
+
+def refreshed_embed(manager, poll_id, message, guild):
+    """The poll message's embed with an up-to-date "Who's in" roster (None if it has no embed)."""
+    if not message or not message.embeds:
+        return None
+    embed = message.embeds[0]
+    roster = manager.build_roster(poll_id, guild)
+    if roster:
+        idx = next((i for i, f in enumerate(embed.fields)
+                    if f.name == AvailabilityManager.ROSTER_FIELD), None)
+        if idx is None:
+            embed.add_field(name=AvailabilityManager.ROSTER_FIELD, value=roster, inline=False)
+        else:
+            embed.set_field_at(idx, name=AvailabilityManager.ROSTER_FIELD, value=roster, inline=False)
+    return embed
+
+
+def my_day_text(date, day_blocks, picks) -> str:
+    """The member's own answer for one day, in words (pure, for tests)."""
+    chosen = [b for b in day_blocks if str(b['id']) in picks]
+    if not chosen:
+        return (f"\u274c **{date}**: you're not down for any slot.\n"
+                f"-# Pick slots in the menu below (or on the poll).")
+    times = ' \u00b7 '.join(f"{b['start_time']}\u2013{b['end_time']}" for b in chosen)
+    return (f"\u2705 **{date}**: you're down for **{', '.join(b['label'] for b in chosen)}**\n"
+            f"`{times} TCT`\n"
+            f"-# Your picks are ticked below. Untick one (or tap Clear) to remove it.")
+
+
+def my_day_reply(manager, poll_id, date, day_blocks, verified_role_name, user_id):
+    picks = manager.user_day_picks(poll_id, [b['id'] for b in day_blocks], user_id)
+    return (my_day_text(date, day_blocks, picks),
+            MyDayView(manager, poll_id, date, day_blocks, verified_role_name, picks))
+
+
+async def _poll_message_refresh(manager, poll_id, guild, bot_client, verified_role_name) -> None:
+    """After a personal edit: redraw the shared poll's counts and roster. Best-effort."""
+    try:
+        poll = manager.polls.get(poll_id, {})
+        channel = bot_client.get_channel(poll.get('channel_id') or 0) if bot_client else None
+        if not channel or not poll.get('message_id'):
+            return
+        message = await channel.fetch_message(poll['message_id'])
+        # Same custom_ids as the posted menus, so the live handlers keep working.
+        view = AvailabilityDropdownView(manager, poll_id, poll.get('blocks') or [], verified_role_name)
+        embed = refreshed_embed(manager, poll_id, message, guild)
+        if embed is not None:
+            await message.edit(embed=embed, view=view)
+        else:
+            await message.edit(view=view)
+    except Exception as e:
+        logger.warning(f'Availability: could not refresh poll {poll_id} after a personal edit: {e}')
+
+
+class MyDaySelect(discord.ui.Select):
+    """The member's OWN copy of one day's menu, pre-ticked with their picks.
+
+    Only they see it (ephemeral), so Discord can show their ticks here, unlike
+    the shared poll menu. What's ticked when they close it is exactly their day.
+    """
+
+    def __init__(self, parent: 'MyDayView'):
+        self.parent_view = parent
+        options = [discord.SelectOption(
+            label=f"{b['label']} \u00b7 {b['start_time']}\u2013{b['end_time']} TCT",
+            value=str(b['id']), default=str(b['id']) in parent.picks)
+            for b in parent.day_blocks[:25]]
+        super().__init__(placeholder=f'Your {parent.date} slots (tick / untick)',
+                         min_values=0, max_values=len(options), options=options)
+
+    async def callback(self, interaction: discord.Interaction):
+        await self.parent_view.apply(interaction, self.values)
+
+
+class MyDayClear(discord.ui.Button):
+    def __init__(self, parent: 'MyDayView'):
+        self.parent_view = parent
+        super().__init__(label='Clear this day', style=discord.ButtonStyle.secondary,
+                         emoji='\U0001f5d1\ufe0f', disabled=not parent.picks)
+
+    async def callback(self, interaction: discord.Interaction):
+        await self.parent_view.apply(interaction, [])
+
+
+class MyDayView(discord.ui.View):
+    def __init__(self, manager, poll_id, date, day_blocks, verified_role_name, picks):
+        super().__init__(timeout=900)   # 15 min: an ephemeral message, not a persistent one
+        self.manager, self.poll_id, self.date = manager, poll_id, date
+        self.day_blocks, self.verified_role_name, self.picks = day_blocks, verified_role_name, set(picks)
+        self.add_item(MyDaySelect(self))
+        self.add_item(MyDayClear(self))
+
+    async def apply(self, interaction: discord.Interaction, values):
+        poll = self.manager.polls.get(self.poll_id, {})
+        poll_end = poll.get('poll_end_unix', 0)
+        if poll.get('closed') or (poll_end and int(datetime.now(timezone.utc).timestamp()) > poll_end):
+            await interaction.response.edit_message(content='This poll has closed.', view=None)
+            return
+        try:
+            # Exactly what's ticked now = their day (replace is right here: they can see their ticks).
+            self.manager.set_day_availability(self.poll_id, [b['id'] for b in self.day_blocks],
+                                              values, interaction.user.id)
+            await self.manager.save_data()
+            msg, view = my_day_reply(self.manager, self.poll_id, self.date, self.day_blocks,
+                                     self.verified_role_name, interaction.user.id)
+            await interaction.response.edit_message(content=msg, view=view)
+            await _poll_message_refresh(self.manager, self.poll_id, interaction.guild, interaction.client,
+                                        self.verified_role_name)
+        except Exception as e:
+            logger.error(f'Error in personal availability edit: {e}')
+            if not interaction.response.is_done():
+                await interaction.response.send_message('Something went wrong. Please try again.',
+                                                        ephemeral=True)
 
 
 class AvailabilityDropdownView(discord.ui.View):
