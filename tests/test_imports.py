@@ -12611,6 +12611,16 @@ def test_availability_menu_adds_and_personal_copy_untick():
     assert "not down for any slot" in my_day_text('05-12-2026', blocks, set())
 
 
+def test_availability_war_polls_restore_as_menus():
+    """A war poll saved without a style (before 04/12/2026) must come back as MENUS after a
+    restart, or its menus go dead. Old /avail polls without a style stay buttons."""
+    from features.availability import poll_style
+    assert poll_style({'war_id': 53951}) == 'menus'
+    assert poll_style({}) == 'buttons'
+    assert poll_style({'style': 'buttons', 'war_id': 1}) == 'buttons'
+    assert poll_style({'style': 'menus'}) == 'menus'
+
+
 def test_availability_results_and_chaser_post():
     """Pat, 01/12/2026 ("improve war availability"): the chaser's mentions
     sat inside an embed, so nobody was pinged; the results said "See you all
@@ -13042,6 +13052,7 @@ if __name__ == '__main__':
     test_jail_company_crimes_pages()
     test_availability_results_and_chaser_post()
     test_availability_menu_adds_and_personal_copy_untick()
+    test_availability_war_polls_restore_as_menus()
     test_war_pings_in_text_and_stakeout_watch_all()
     test_scouting_watch_length_pick_and_report()
     test_stakeout_report_inactive_and_last_seen()

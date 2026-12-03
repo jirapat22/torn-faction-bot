@@ -780,6 +780,10 @@ class AvailabilityManager:
             self.discard_poll(poll_id)   # no ghost poll left behind
             raise
         self.polls[poll_id]['message_id'] = message.id
+        # Say it was posted with day MENUS: a restart re-attaches whichever style
+        # is saved, and a missing style meant buttons, so every restart left this
+        # poll's menus dead ("interaction failed"). Pat 04/12/2026.
+        self.polls[poll_id]['style'] = 'menus'
         await self.save_polls()
         logger.info(f'Availability: auto-posted war poll {poll_id} for war {war_id} '
                     f'({len(blocks)} blocks, starts in {(war_start - int(datetime.now(timezone.utc).timestamp())) // 3600}h)')
@@ -1008,6 +1012,19 @@ def _menu_groups(blocks, max_menus=None, max_options=MAX_MENU_OPTIONS):
 
     return [(first if first == last else f'{first} to {last}', bs)
             for first, last, bs in groups]
+
+
+def poll_style(poll: dict) -> str:
+    """'buttons' or 'menus': how this poll's message was posted.
+
+    Auto-posted war polls (they have a war_id) were always posted with menus but,
+    before 04/12/2026, never saved a style. Old /avail polls without a style were
+    posted with buttons.
+    """
+    style = poll.get('style')
+    if style in ('buttons', 'menus'):
+        return style
+    return 'menus' if poll.get('war_id') else 'buttons'
 
 
 class DaySelect(discord.ui.Select):
@@ -1997,11 +2014,11 @@ async def restore_availability_views(bot, manager: AvailabilityManager, verified
             # defaulting the other way registers select handlers against a
             # message full of buttons, and every click answers "interaction
             # failed" on a poll that is already live.
-            use_buttons = poll.get('style', 'buttons') == 'buttons'
+            use_buttons = poll_style(poll) == 'buttons'
             view = (AvailabilityView if use_buttons else AvailabilityDropdownView)(
                 manager, poll_id, blocks, verified_role_name)
             bot.add_view(view, message_id=message_id)
-            logger.info(f'Restored availability view for {poll_id}')
+            logger.info(f'Restored availability view for {poll_id} ({"buttons" if use_buttons else "menus"})')
 
         except Exception as e:
             logger.error(f'Failed to restore availability view for {poll_id}: {e}')
