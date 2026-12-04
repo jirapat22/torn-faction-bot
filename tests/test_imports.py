@@ -12861,6 +12861,31 @@ def test_newsletter_replies_not_posted():
     assert m.last_newsletter_id == 102   # the reply is still marked as seen
 
 
+def test_war_mode_card_points_to_agreed_terms():
+    """
+    Weekly review 05/12/2026: the war vs Primeval was a TERMED war (offline
+    hits only, leave only, posted in #announcements) while the war mode card
+    said "Special rules: none, normal war rules 👍". Torn only knows its own
+    template, so the card no longer calls the war normal and always points
+    to where management posts agreed terms.
+    """
+    import features.ask_ai as a
+    data = {'wars': {'ranked': {'template': {'mode': 'Tug of War', 'rules': []},
+                                'factions': [{'id': 1, 'name': 'Ascended Punks'}, {'id': 2, 'name': 'Primeval'}]}}}
+    text = a.war_mode_answer(data, 1)
+    assert 'normal war rules' not in text
+    assert 'Special rules from Torn: none' in text
+    assert 'termed war' in text and 'latest war post' in text
+    # Torn's own special rules still lead, and the terms line still follows.
+    data['wars']['ranked']['template']['rules'] = ['Frying Pans only']
+    text = a.war_mode_answer(data, 1)
+    assert '⚠️ **Special rules:** Frying Pans only' in text and 'termed war' in text
+    # No war set / Torn down: no terms line (nothing to put it on top of).
+    assert 'termed war' not in a.war_mode_answer({'wars': {}}, 1)
+    assert 'termed war' not in a.war_mode_answer(None, 1)
+    assert '\u2014' not in text
+
+
 if __name__ == '__main__':
     test_war_mode_live()
     test_faction_facts_from_pat()
@@ -13108,4 +13133,5 @@ if __name__ == '__main__':
     test_scouting_watch_length_pick_and_report()
     test_stakeout_report_inactive_and_last_seen()
     test_newsletter_replies_not_posted()
+    test_war_mode_card_points_to_agreed_terms()
     print('All smoke tests passed.')

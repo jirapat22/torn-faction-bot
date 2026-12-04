@@ -3362,7 +3362,15 @@ def war_mode_answer(data, our_id=None):
         meaning = MODE_MEANING.get(mode.lower())
         head += f"**{mode}**" + (f" ({meaning})" if meaning else '')
     lines = ['Checked Torn just now 👀', '', '⚔️ ' + head]
-    lines.append('⚠️ **Special rules:** ' + '; '.join(rules) if rules else 'Special rules: none, normal war rules 👍')
+    lines.append('⚠️ **Special rules:** ' + '; '.join(rules) if rules else 'Special rules from Torn: none 👍')
+    # Torn only knows its own template. The war vs Primeval (05/12/2026) was a
+    # TERMED war (offline hits only, leave only) agreed by management and
+    # posted in #announcements, while this card said "none, normal war
+    # rules": a member trusting it would break the terms.
+    from config import ANNOUNCEMENTS_CHANNEL_ID
+    where = f'<#{ANNOUNCEMENTS_CHANNEL_ID}>' if ANNOUNCEMENTS_CHANNEL_ID else '#announcements'
+    lines.append(f'📢 Terms management agreed with the enemy (a termed war) come on top of this: '
+                 f'check the latest war post in {where}.')
     return '\n'.join(lines) + '\n\n' + WAR_MODE_WHERE
 
 
