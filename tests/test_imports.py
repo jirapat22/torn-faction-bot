@@ -12810,6 +12810,57 @@ def test_war_mode_live():
         torn_api._make_api_request = old
 
 
+def test_newsletter_replies_not_posted():
+    """
+    Weekly review 05/12/2026: acid_leaks answered Pat's "Faction Newsletter:
+    TERMED WAR vs Primeval" and #event-posting got a second nudge for
+    "Re: Faction Newsletter: ...". Torn files replies under the same
+    'Faction newsletter' type, so the title is what tells them apart.
+    """
+    import asyncio
+    import features.event_reminders as er
+    assert er.is_newsletter_reply('Re: Faction Newsletter: War vs PRIMEVAL')
+    assert er.is_newsletter_reply('RE:Faction Newsletter')
+    assert er.is_newsletter_reply('Fwd: Faction Newsletter: Happy Jump')
+    assert not er.is_newsletter_reply('Faction Newsletter: TERMED WAR vs Primeval')
+    assert not er.is_newsletter_reply('Reminder: happy jump Saturday')
+    assert not er.is_newsletter_reply('')
+
+    sent = []
+
+    class Chan:
+        async def send(self, content=None, **kw):
+            sent.append(kw['embed'].description)
+
+    class Bot:
+        def get_channel(self, cid):
+            return Chan()
+
+    m = er.EventReminderManager(Bot())
+    m.last_newsletter_id = 100
+
+    async def fake_save():
+        pass
+    m.save_data = fake_save
+
+    async def fake_messages():
+        return {
+            '101': {'type': 'Faction newsletter', 'title': 'Faction Newsletter: TERMED WAR vs Primeval',
+                    'name': 'Ikaros22', 'timestamp': 1796375140},
+            '102': {'type': 'Faction newsletter', 'title': 'Re: Faction Newsletter: TERMED WAR vs Primeval',
+                    'name': 'acid_leaks', 'timestamp': 1796375284},
+        }
+    real = er.fetch_user_messages, er.CreateEventPromptView
+    er.fetch_user_messages = fake_messages
+    er.CreateEventPromptView = lambda: None
+    try:
+        asyncio.run(m.check_newsletters())
+    finally:
+        er.fetch_user_messages, er.CreateEventPromptView = real
+    assert len(sent) == 1 and 'Ikaros22' in sent[0] and 'Re:' not in sent[0], sent
+    assert m.last_newsletter_id == 102   # the reply is still marked as seen
+
+
 if __name__ == '__main__':
     test_war_mode_live()
     test_faction_facts_from_pat()
@@ -13056,4 +13107,5 @@ if __name__ == '__main__':
     test_war_pings_in_text_and_stakeout_watch_all()
     test_scouting_watch_length_pick_and_report()
     test_stakeout_report_inactive_and_last_seen()
+    test_newsletter_replies_not_posted()
     print('All smoke tests passed.')

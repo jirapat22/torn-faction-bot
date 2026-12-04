@@ -213,6 +213,12 @@ def _synced_torn_event(name, year, state_file=None):
     return any((state.get(f'torn:{name}:{y}') or {}).get('id') for y in (year - 1, year, year + 1))
 
 
+def is_newsletter_reply(title):
+    """True for a reply to a newsletter ("Re: ...", "RE:", "Fwd: ..."): Torn
+    files those under the same 'Faction newsletter' type as the real one."""
+    return bool(re.match(r'\s*(?:re|fwd?)\s*:', title or '', re.I))
+
+
 class EventReminderManager:
     """Manages 35-hour advance event reminders"""
 
@@ -335,6 +341,12 @@ class EventReminderManager:
         for mid in new_ids:
             m = messages[str(mid)]
             title = (m.get('title') or 'Faction Newsletter').strip()
+            if is_newsletter_reply(title):
+                # A member answering the newsletter ("Re: Faction Newsletter:
+                # TERMED WAR vs Primeval", 04/12/2026) is not a new one: it
+                # was posted as a second nudge right under the real one.
+                logger.info(f'Newsletter reply skipped: "{title}"')
+                continue
             sender = m.get('name', 'Unknown')
             channel = self.bot.get_channel(EVENT_POSTING_CHANNEL_ID)
             if channel:
