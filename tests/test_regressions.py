@@ -139,3 +139,22 @@ def test_dates_dont_let_made_up_numbers_through():
     assert unsupported_numbers("The war on the 16th: Bob made 12 hits.", facts) == []
     assert unsupported_numbers("On 16 Nov Bob defended 4 times.", facts) == []
     assert unsupported_numbers("On the 17th Bob made 12.", facts) == ["17th"]
+
+
+# --- Stakeout: never ask Torn for another player's `travel` -------------------
+# `selections=travel` only works for the key owner; for anyone else Torn answers
+# error 7 ("Incorrect ID-entity relation"). Stakeout asked for 'profile,travel'
+# on every target, failed every time (~165 errors a day, 04/12/2026) and retried.
+# The destination comes from the profile's status line instead.
+
+def test_stakeout_fetches_profile_only():
+    src = (ROOT / 'features' / 'stakeout.py').read_text()
+    assert "selections='profile,travel'" not in src
+
+
+def test_travel_destination_from_status_line():
+    from features.stakeout import travel_destination
+    assert travel_destination('Traveling to Mexico') == 'Mexico'
+    assert travel_destination('Returning to Torn from Japan') == 'Torn (from Japan)'
+    assert travel_destination('Okay') is None
+    assert travel_destination('') is None

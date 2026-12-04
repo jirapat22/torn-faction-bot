@@ -90,6 +90,17 @@ TIMEZONE_NAMES = {
 }
 
 
+
+def travel_destination(description: str) -> Optional[str]:
+    """Where a travelling player is headed, from their profile status line.
+    "Traveling to Mexico" -> "Mexico"; "Returning to Torn from Japan" -> "Torn (from Japan)"; else None."""
+    d = (description or '').strip()
+    if d.lower().startswith('returning to torn from '):
+        return f"Torn (from {d[len('returning to torn from '):].strip()})"
+    if d.lower().startswith('traveling to '):
+        return d[len('traveling to '):].strip() or None
+    return None
+
 class StakeoutManager:
     """Manages stakeout tracking for enemy players"""
 
@@ -311,12 +322,11 @@ class StakeoutManager:
 
     async def _fetch_player_status(self, torn_id: str) -> Optional[Dict]:
         """Fetch player status from Torn API"""
-        # Try with travel selection first (gives more data)
-        data = await fetch_player_data(torn_id, selections='profile,travel')
-        if not data:
-            # Fallback to just profile if travel selection fails
-            logger.info(f'Stakeout: Retrying {torn_id} without travel selection')
-            data = await fetch_player_data(torn_id, selections='profile')
+        # Profile only (04/12/2026, idea scout): the `travel` selection works for the key owner alone and
+        # returns error 7 for anyone else (see CLAUDE.md), so asking for 'profile,travel' failed EVERY time
+        # (~165 errors a day) and then retried with 'profile'. The profile's status already says
+        # "Traveling to Mexico", which _determine_status reads.
+        data = await fetch_player_data(torn_id, selections='profile')
         if not data:
             logger.error(f'Stakeout: Failed to fetch player {torn_id} - check TORN_PERSONAL_API_KEY')
         return data
@@ -348,7 +358,8 @@ class StakeoutManager:
             until = status.get('until', 0)
             return STATUS_JAIL, until
         elif state == 'traveling':
-            return STATUS_TRAVELING, None
+            # The profile says where: "Traveling to Mexico" / "Returning to Torn from Mexico".
+            return STATUS_TRAVELING, travel_destination(status.get('description', ''))
 
         # Check last action for online/offline/idle
         last_action = player_data.get('last_action', {})
@@ -1372,7 +1383,7 @@ async def setup_stakeout_commands(bot, manager: StakeoutManager, enemy_group):
             return
 
         # Try to fetch the player with same selections as stakeout uses
-        test_data = await fetch_player_data(torn_id, selections='profile,travel')
+        test_data = await fetch_player_data(torn_id, selections='profile')
 
         if test_data:
             name = test_data.get('name', 'Unknown')
