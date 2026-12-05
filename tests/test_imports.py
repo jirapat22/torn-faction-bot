@@ -12914,7 +12914,9 @@ def test_term_war_tracker():
     assert judge_attack(b, 1, 2, {}, {}, T)[0][0] == 'us'
     leave = dict(a, result='Attacked')
     assert judge_attack(leave, 1, 2, {}, {}, T) == []                       # no snapshot: no guess
-    assert '(possible: showed **Online** 30s before)' in judge_attack(leave, 1, 2, {'9': ('Online', 4970)}, {}, T)[0][1]
+    side, txt = judge_attack(leave, 1, 2, {'9': ('Online', 4970)}, {}, T)[0]
+    assert side == 'check' and '(showed **Online** 30s before)' in txt   # possible only: its own section
+    assert judge_attack(dict(leave, attacker_faction=1, defender_faction=2), 1, 2, {}, {'9': ('Idle', 4970)}, T)[0][1].startswith('🙈 ')
     # The snapshot time is a float (time.time()): the post said '36.2264268s before' (05/12/2026)
     assert ' 29s before)' in judge_attack(leave, 1, 2, {'9': ('Online', 4970.77)}, {}, T)[0][1]
     assert judge_attack(leave, 1, 2, {'9': ('Online', 4000)}, {}, T) == []  # snapshot too old
@@ -12924,6 +12926,13 @@ def test_term_war_tracker():
     assert flight_breach(enemy[4], T) == 'Traveling from Torn to South Africa'
     assert flight_breach(mem(6, 'Rehab', 'Offline', 'Traveling', desc='Traveling from Torn to Switzerland'), T) is None
     assert flight_breach(enemy[0], T) is None
+    # One breach card (Pat 05/12/2026), three sections, empty ones say so.
+    from features.term_war import build_log
+    card = build_log({'them': ['❌ A hospitalized B'], 'check': ['C hit D']})
+    assert card.index('They broke') < card.index('Check this') < card.index('Our slips')
+    assert '(1)' in card and 'None so far' in card
+    long = build_log({'them': [f'❌ hit number {i} ' + 'x' * 80 for i in range(200)]})
+    assert len(long) <= 3900 and 'older not shown' in long and 'hit number 199' in long
 
 
 if __name__ == '__main__':

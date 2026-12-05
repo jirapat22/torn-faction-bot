@@ -167,9 +167,40 @@ def judge_attack(a, us, them, our_snap, their_snap, terms):
         status, taken = snap.get(str(a.get('defender_id')), (None, 0))
         if status and status != 'Offline' and 0 <= started - taken <= SNAPSHOT_MAX_AGE \
                 and not (status == 'Idle' and terms.get('idle_hittable')):
-            out.append((side, f'⚠️ **{att}** hit **{dfn}** (possible: showed **{status}** '
-                              f'{int(started - taken)}s before){tail}'))
+            # Only "possible": Torn's log doesn't record the target's status.
+            out.append(('check', ('🙈 ' if side == 'us' else '') +
+                        f'**{att}** hit **{dfn}** (showed **{status}** {int(started - taken)}s before){tail}'))
     return out
+
+
+BUCKETS = (('them', '❌ They broke the terms'),
+           ('check', '⚠️ Check this (possible, not proven)'),
+           ('us', '🙈 Our slips'))
+
+
+def build_log(breaches, limit=3900):
+    """The one breach card (pure, tested): three sections, oldest first.
+    Over the embed limit, the oldest items are left out and counted."""
+    items = {k: list(breaches.get(k) or []) for k, _ in BUCKETS}
+    hidden = {k: 0 for k, _ in BUCKETS}
+
+    def render():
+        parts = []
+        for k, head in BUCKETS:
+            body = '\n\n'.join(items[k]) or 'None so far'
+            more = f'_+{hidden[k]} older not shown_\n\n' if hidden[k] else ''
+            parts.append(f'**{head}** ({len(items[k]) + hidden[k]})\n{more}{body}')
+        return '\n\n'.join(parts)
+
+    text = render()
+    while len(text) > limit:
+        k = max(items, key=lambda b: len(items[b]))
+        if not items[k]:
+            break
+        items[k].pop(0)
+        hidden[k] += 1
+        text = render()
+    return text
 
 
 def flight_breach(member, terms):
@@ -229,11 +260,13 @@ class TermWarTracker:
             return
         self.end_strikes = 0
         self._foot = (f'Terms: offline only · leave only · fly only to {terms["allowed_country"]} (rehab). '
-                      f'"Possible" = check the attack log first.')
+                      f'Check items: look at the attack log before raising them.')
         if self.state.get('war_id') != war_id:
             self.state = {'war_id': war_id, 'cursor': ranked['start'], 'seen': [], 'sent': [],
-                          'flights': {}, 'board_id': None}
+                          'flights': {}, 'board_id': None, 'breaches': {}, 'log_id': None}
             self._save()
+        if 'breaches' not in self.state:
+            await self._absorb_old_posts()
         facs = ranked.get('factions') or []
         mine = next((f for f in facs if f.get('id') == TORN_FACTION_ID), {})
         enemy_f = next((f for f in facs if f.get('id') != TORN_FACTION_ID), {})
@@ -283,14 +316,82 @@ class TermWarTracker:
         await self._report(found)
 
     async def _report(self, found):
-        theirs = [t for s, t in found if s == 'them']
-        mine = [t for s, t in found if s == 'us']
-        if theirs:
-            await self._post('\n\n'.join(theirs), discord.Color.red(), '🚨 Breach watch: they broke the terms',
-                             self._foot)
-        if mine:
-            await self._post('\n\n'.join(mine), discord.Color.orange(), '🙈 Our slip: one of ours broke the terms',
-                             self._foot)
+        """New breaches go into the ONE breach card (Pat 05/12/2026: 'can the
+        card be in one'), edited in place and pinned, kept after the war."""
+        if not found:
+            return
+        b = self.state.setdefault('breaches', {})
+        for side, text in found:
+            b.setdefault(side, []).append(text)
+        self._save()
+        await self._log()
+
+    async def _log(self):
+        ch = self._channel()
+        if ch is None:
+            return
+        b = self.state.get('breaches') or {}
+        color = discord.Color.red() if b.get('them') else discord.Color.gold()
+        embed = discord.Embed(title=f'🚨 Term breaches · updated {tct(time.time())}',
+                              description=build_log(b), color=color)
+        if self._foot:
+            embed.set_footer(text=self._foot)
+        mid = self.state.get('log_id')
+        if mid:
+            try:
+                msg = await ch.fetch_message(mid)
+                await msg.edit(embed=embed)
+                return
+            except discord.NotFound:
+                pass
+        msg = await ch.send(embed=embed)
+        self.state['log_id'] = msg.id
+        self._save()
+        try:
+            await msg.pin()
+        except discord.HTTPException as e:
+            logger.warning(f'Term war breach card: could not pin: {e}')
+
+    async def _absorb_old_posts(self):
+        """One-off: breaches posted as separate cards before the single card
+        existed (05/12/2026) move into it, and the old cards are deleted."""
+        self.state['breaches'] = b = {}
+        ch = self._channel()
+        if ch is None:
+            return
+        old = []
+        try:
+            async for msg in ch.history(limit=100):
+                if msg.author.id != self.bot.user.id or not msg.embeds:
+                    continue
+                title = msg.embeds[0].title or ''
+                if title.startswith(('🚨 Breach watch', '🙈 Our slip')):
+                    old.append(msg)
+        except discord.HTTPException as e:
+            logger.warning(f'Term war: could not read old breach posts: {e}')
+            return
+        for msg in reversed(old):    # oldest first
+            mine = msg.embeds[0].title.startswith('🙈')
+            for item in (msg.embeds[0].description or '').split('\n\n'):
+                item = item.strip()
+                if not item:
+                    continue
+                if item.startswith('⚠️') or 'may have left before the war' in item:
+                    side = 'check'
+                    item = item.replace('⚠️ ', '', 1).replace('(possible: showed', '(showed')
+                    if mine and not item.startswith('🙈'):
+                        item = '🙈 ' + item
+                else:
+                    side = 'us' if mine else 'them'
+                b.setdefault(side, []).append(item)
+        self._save()
+        if old:
+            await self._log()
+            for msg in old:
+                try:
+                    await msg.delete()
+                except discord.HTTPException:
+                    pass
 
     async def _flights(self, enemy, ours, enemy_name, terms):
         flagged = self.state.setdefault('flights', {})
@@ -307,7 +408,8 @@ class TermWarTracker:
                 key = str(m.get('id'))
                 if desc and flagged.get(key) != desc.split(' to ')[-1]:
                     flagged[key] = desc.split(' to ')[-1]
-                    found.append((side, f'✈️ {profile_link(m.get("id"), m.get("name", "?"))} · {short_trip(desc)}'
+                    found.append(('check' if first else side, ('🙈 ' if side == 'us' and first else '') +
+                                  f'✈️ {profile_link(m.get("id"), m.get("name", "?"))} · {short_trip(desc)}'
                                         f'\n└ seen {tct(time.time())}{note}'))
                 elif not desc:
                     flagged.pop(key, None)
@@ -363,7 +465,7 @@ class TermWarTracker:
             logger.warning(f'Term war board: could not pin: {e}')
 
     async def _finish(self):
-        """War over: the board goes, the breach posts stay (Pat: keep them)."""
+        """War over: the board goes, the breach card stays (Pat: keep them)."""
         ch = self._channel()
         mid = self.state.get('board_id')
         if ch is not None and mid:
