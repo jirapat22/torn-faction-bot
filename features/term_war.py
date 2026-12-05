@@ -566,7 +566,7 @@ class TermWarTracker:
             self.state.pop('paused_by', None)
             self._save()
             await once('free:them', f'🟢 **{enemy_name} reached {them_score:,}.** They stop hitting now. '
-                                    f'**Our turn:** chain and hit until the war ends. Still **leave only**, no '
+                                    f'**Our turn:** chain and hit until the war ends. Still **offline only** (idle 10m+ ok), **leave only**, no '
                                     f'mug, no hosp, and no flying except Switzerland rehab.'
                                     + (' The pause is over.' if was_paused else ''), pinged=True)
         elif them_score >= warn:
