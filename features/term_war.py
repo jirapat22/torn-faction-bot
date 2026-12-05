@@ -211,19 +211,25 @@ def rebucket(breaches):
     return b
 
 
-def build_log(breaches, limit=3900, buckets=ATTACK_BUCKETS):
+def compact(item):
+    """One line for a flight (Pat 05/12/2026: flights matter less, smaller card)."""
+    return (item.replace('\n└ seen ', ' · ').replace(' · may have left before the war', '*')
+            .replace('✈️ ', '', 1))
+
+
+def build_log(breaches, limit=3900, buckets=ATTACK_BUCKETS, small=False):
     """The one breach card (pure, tested): three sections, oldest first.
     Over the embed limit, the oldest items are left out and counted."""
-    items = {k: list(breaches.get(k) or []) for k, _ in buckets}
+    items = {k: [compact(i) if small else i for i in breaches.get(k) or []] for k, _ in buckets}
     hidden = {k: 0 for k, _ in buckets}
 
     def render():
         parts = []
         for k, head in buckets:
-            body = '\n\n'.join(items[k]) or 'None so far'
+            body = ('\n' if small else '\n\n').join(items[k]) or 'None so far'
             more = f'_+{hidden[k]} older not shown_\n\n' if hidden[k] else ''
             parts.append(f'**{head}** ({len(items[k]) + hidden[k]})\n{more}{body}')
-        return '\n\n'.join(parts)
+        return ('\n' if small else '\n\n').join(parts)
 
     text = render()
     while len(text) > limit:
@@ -382,8 +388,10 @@ class TermWarTracker:
                                 color=discord.Color.red() if b.get('them') else discord.Color.gold())
         if self._foot:
             attacks.set_footer(text=self._foot)
-        flights = discord.Embed(title='✈️ Flying breaking the terms',
-                                description=build_log(b, 2000, FLIGHT_BUCKETS), color=discord.Color.blue())
+        flights = discord.Embed(description='**✈️ Flying (only Switzerland allowed)**\n' +
+                                build_log(b, 1800, FLIGHT_BUCKETS, small=True), color=discord.Color.blue())
+        if any('*' in compact(i) for k in ('fly', 'us_fly') for i in b.get(k) or []):
+            flights.set_footer(text='* already away at the first check, may have left before the war')
         embeds = [attacks, flights]
         mid = self.state.get('log_id')
         if mid:

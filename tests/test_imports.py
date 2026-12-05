@@ -12937,6 +12937,9 @@ def test_term_war_tracker():
     card, fly = build_log(b), build_log(b, buckets=FLIGHT_BUCKETS)     # two cards (Pat)
     assert card.index('Theirs') < card.index('Check this') < card.index('Ours') and '✈️' not in card
     assert 'Torn → UK' in fly and 'C hit D' not in fly
+    small = build_log({'fly': ['✈️ [X](u) · Japan → Torn\n└ seen 18:59 TCT · may have left before the war']},
+                      buckets=FLIGHT_BUCKETS, small=True)
+    assert '[X](u) · Japan → Torn · 18:59 TCT*' in small and '└' not in small   # one line each
     # Items saved before attacks and flights were split move to their sections.
     old = rebucket({'them': ['❌ A', '✈️ B'], 'check': ['🙈 ✈️ C', 'D hit E']})
     assert old == {'them': ['❌ A'], 'check': ['D hit E'], 'fly': ['✈️ B'], 'us_fly': ['✈️ C'], 'us': []}
