@@ -155,7 +155,7 @@ def judge_attack(a, us, them, our_snap, their_snap, terms):
         if status and status != 'Offline' and 0 <= started - taken <= SNAPSHOT_MAX_AGE \
                 and not (status == 'Idle' and terms.get('idle_hittable')):
             out.append((side, f'⚠️ Possible: **{att}** hit **{dfn}**, who showed **{status}** at the '
-                              f'bot\'s check {started - taken}s before{tail}'))
+                              f'bot\'s check {int(started - taken)}s before{tail}'))
     return out
 
 

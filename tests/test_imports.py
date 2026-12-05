@@ -12915,6 +12915,8 @@ def test_term_war_tracker():
     leave = dict(a, result='Attacked')
     assert judge_attack(leave, 1, 2, {}, {}, T) == []                       # no snapshot: no guess
     assert 'showed **Online**' in judge_attack(leave, 1, 2, {'9': ('Online', 4970)}, {}, T)[0][1]
+    # The snapshot time is a float (time.time()): the post said '36.2264268s before' (05/12/2026)
+    assert ' 29s before' in judge_attack(leave, 1, 2, {'9': ('Online', 4970.77)}, {}, T)[0][1]
     assert judge_attack(leave, 1, 2, {'9': ('Online', 4000)}, {}, T) == []  # snapshot too old
     assert judge_attack(leave, 1, 2, {'9': ('Offline', 4970)}, {}, T) == []
     outside = dict(a, defender_faction=777)
