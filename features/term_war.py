@@ -67,6 +67,19 @@ def profile_link(pid, name):
     return f'[{name}](https://www.torn.com/profiles.php?XID={pid})'
 
 
+def short_trip(desc):
+    """'Traveling from Japan to Torn' -> 'Japan → Torn'; 'In Argentina' -> 'in Argentina'."""
+    d = (desc or '').strip()
+    if d.lower().startswith('traveling from ') and ' to ' in d:
+        a, b = d[len('traveling from '):].split(' to ', 1)
+        return f'{a} → {b}'
+    if d.lower().startswith('traveling to '):
+        return f'→ {d[len("traveling to "):]}'
+    if d.startswith('In '):
+        return 'in ' + d[3:]
+    return d
+
+
 def tct(ts):
     return time.strftime('%H:%M', time.gmtime(ts)) + ' TCT'
 
@@ -79,9 +92,9 @@ def classify(member, terms, now):
     online = act.get('status') or 'Offline'
     if state in ('Hospital', 'Jail', 'Federal'):
         until = st.get('until')
-        return 'out', (f'{"🏥" if state == "Hospital" else "⛓️"} out <t:{int(until)}:R>' if until else state)
+        return 'out', ((f'out <t:{int(until)}:R>' + ('' if state == 'Hospital' else ' (jail)')) if until else state)
     if state in ('Traveling', 'Abroad'):
-        return 'away', st.get('description') or state
+        return 'away', short_trip(st.get('description') or state)
     if online == 'Online':
         return 'online', ''
     if online == 'Idle' and not terms.get('idle_hittable'):
@@ -139,7 +152,7 @@ def judge_attack(a, us, them, our_snap, their_snap, terms):
     att, dfn = a.get('attacker_name') or 'Someone', a.get('defender_name') or '?'
     when = tct(started)
     link = attack_log_link(a.get('code')) if a.get('code') else None
-    tail = f' · {when}' + (f' · [attack log]({link})' if link else '')
+    tail = f'\n└ {when}' + (f' · [attack log]({link})' if link else '')
     pair = (a.get('attacker_faction'), a.get('defender_faction'))
     if pair == (them, us):
         side, snap = 'them', our_snap
@@ -154,8 +167,8 @@ def judge_attack(a, us, them, our_snap, their_snap, terms):
         status, taken = snap.get(str(a.get('defender_id')), (None, 0))
         if status and status != 'Offline' and 0 <= started - taken <= SNAPSHOT_MAX_AGE \
                 and not (status == 'Idle' and terms.get('idle_hittable')):
-            out.append((side, f'⚠️ Possible: **{att}** hit **{dfn}**, who showed **{status}** at the '
-                              f'bot\'s check {int(started - taken)}s before{tail}'))
+            out.append((side, f'⚠️ **{att}** hit **{dfn}** (possible: showed **{status}** '
+                              f'{int(started - taken)}s before){tail}'))
     return out
 
 
@@ -180,6 +193,7 @@ class TermWarTracker:
         self.our_snap = {}     # torn id -> (last_action status, when checked)
         self.their_snap = {}
         self.end_strikes = 0
+        self._foot = None
 
     def _save(self):
         save_json(TERM_WAR_FILE, self.state)
@@ -187,12 +201,15 @@ class TermWarTracker:
     def _channel(self):
         return self.bot.get_channel(self.channel_id)
 
-    async def _post(self, text, color, title):
+    async def _post(self, text, color, title, foot=None):
         ch = self._channel()
         if ch is None:
             return
         for i in range(0, len(text), 3800):    # embeds cap at 4096
-            await ch.send(embed=discord.Embed(title=title, description=text[i:i + 3800], color=color))
+            embed = discord.Embed(title=title, description=text[i:i + 3800], color=color)
+            if foot:
+                embed.set_footer(text=foot)
+            await ch.send(embed=embed)
 
     async def tick(self):
         wars = await _make_api_request('v2/faction/wars', cache_seconds=0)
@@ -211,6 +228,8 @@ class TermWarTracker:
                     await self._finish()
             return
         self.end_strikes = 0
+        self._foot = (f'Terms: offline only · leave only · fly only to {terms["allowed_country"]} (rehab). '
+                      f'"Possible" = check the attack log first.')
         if self.state.get('war_id') != war_id:
             self.state = {'war_id': war_id, 'cursor': ranked['start'], 'seen': [], 'sent': [],
                           'flights': {}, 'board_id': None}
@@ -267,16 +286,18 @@ class TermWarTracker:
         theirs = [t for s, t in found if s == 'them']
         mine = [t for s, t in found if s == 'us']
         if theirs:
-            await self._post('\n'.join(theirs), discord.Color.red(), '🚨 Breach watch: they broke the terms')
+            await self._post('\n\n'.join(theirs), discord.Color.red(), '🚨 Breach watch: they broke the terms',
+                             self._foot)
         if mine:
-            await self._post('\n'.join(mine), discord.Color.orange(), '🙈 Our slip: one of ours broke the terms')
+            await self._post('\n\n'.join(mine), discord.Color.orange(), '🙈 Our slip: one of ours broke the terms',
+                             self._foot)
 
     async def _flights(self, enemy, ours, enemy_name, terms):
         flagged = self.state.setdefault('flights', {})
         # Torn never says when a flight took off, so anyone already away at
         # the first check may have left before the war started.
         first = not self.state.get('flights_checked')
-        note = ' · already away at the first check, may have left before the war' if first else ''
+        note = ' · may have left before the war' if first else ''
         found = []
         for side, members in (('them', enemy), ('us', ours)):
             if members is None:
@@ -286,8 +307,8 @@ class TermWarTracker:
                 key = str(m.get('id'))
                 if desc and flagged.get(key) != desc.split(' to ')[-1]:
                     flagged[key] = desc.split(' to ')[-1]
-                    found.append((side, f'✈️ {profile_link(m.get("id"), m.get("name", "?"))}: {desc} '
-                                        f'(only {terms["allowed_country"]} for rehab is allowed) · {tct(time.time())}{note}'))
+                    found.append((side, f'✈️ {profile_link(m.get("id"), m.get("name", "?"))} · {short_trip(desc)}'
+                                        f'\n└ seen {tct(time.time())}{note}'))
                 elif not desc:
                     flagged.pop(key, None)
         if enemy is not None and ours is not None:

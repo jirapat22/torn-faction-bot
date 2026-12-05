@@ -12902,21 +12902,21 @@ def test_term_war_tracker():
     assert 'Off' in hit and 'off 25m' in hit and 'attack&user2ID=1' in hit
     assert 'Idler' not in hit and 'On]' not in hit                   # idle = don't hit (Pat)
     assert "Idle: don't hit** (1)" in text and "Online: don't hit** (1)" in text
-    assert 'out <t:10600:R>' in text and 'South Africa' in text
+    assert 'out <t:10600:R>' in text and 'Torn → South Africa' in text
     assert 'first to **2,000** wins' in text and '5 of 29' in foot
     assert '—' not in text + foot
     # Breaches: they hosp one of ours; we mug one of theirs; a leave is fine.
     a = {'attacker_faction': 2, 'defender_faction': 1, 'attacker_name': 'Norberty', 'defender_name': 'Mr_Fire',
          'result': 'Hospitalized', 'timestamp_started': 5000, 'code': 'abc', 'defender_id': 9}
     (side, txt), = judge_attack(a, 1, 2, {}, {}, T)
-    assert side == 'them' and 'Norberty** hospitalized **Mr_Fire' in txt and 'attackLog&ID=abc' in txt
+    assert side == 'them' and 'Norberty** hospitalized **Mr_Fire**\n└ ' in txt and 'attackLog&ID=abc' in txt
     b = dict(a, attacker_faction=1, defender_faction=2, result='Mugged')
     assert judge_attack(b, 1, 2, {}, {}, T)[0][0] == 'us'
     leave = dict(a, result='Attacked')
     assert judge_attack(leave, 1, 2, {}, {}, T) == []                       # no snapshot: no guess
-    assert 'showed **Online**' in judge_attack(leave, 1, 2, {'9': ('Online', 4970)}, {}, T)[0][1]
+    assert '(possible: showed **Online** 30s before)' in judge_attack(leave, 1, 2, {'9': ('Online', 4970)}, {}, T)[0][1]
     # The snapshot time is a float (time.time()): the post said '36.2264268s before' (05/12/2026)
-    assert ' 29s before' in judge_attack(leave, 1, 2, {'9': ('Online', 4970.77)}, {}, T)[0][1]
+    assert ' 29s before)' in judge_attack(leave, 1, 2, {'9': ('Online', 4970.77)}, {}, T)[0][1]
     assert judge_attack(leave, 1, 2, {'9': ('Online', 4000)}, {}, T) == []  # snapshot too old
     assert judge_attack(leave, 1, 2, {'9': ('Offline', 4970)}, {}, T) == []
     outside = dict(a, defender_faction=777)
