@@ -12894,14 +12894,16 @@ def test_term_war_tracker():
     def mem(i, name, act, state='Okay', ts=now - 1500, desc='Okay', until=None):
         return {'id': i, 'name': name, 'last_action': {'status': act, 'timestamp': ts},
                 'status': {'state': state, 'description': desc, 'until': until}}
-    enemy = [mem(1, 'Off', 'Offline'), mem(2, 'Idler', 'Idle'), mem(3, 'On', 'Online'),
+    enemy = [mem(1, 'Off', 'Offline'), mem(2, 'Idler', 'Idle', ts=now - 300), mem(3, 'On', 'Online'),
+             mem(7, 'LongIdle', 'Idle', ts=now - 900),
              mem(4, 'Hosp', 'Offline', 'Hospital', until=now + 600),
              mem(5, 'Flyer', 'Offline', 'Traveling', desc='Traveling from Torn to South Africa')]
     text, foot = build_board('Primeval', enemy, 5, 29, 479, 305, T, now)
-    hit = text.split('Offline: OK to hit')[1].split('Idle')[0]
+    hit = text.split('OK to hit')[1].split('Idle under')[0]
     assert 'Off' in hit and 'off 25m' in hit and 'attack&user2ID=1' in hit
-    assert 'Idler' not in hit and 'On]' not in hit                   # idle = don't hit (Pat)
-    assert "Idle: don't hit** (1)" in text and "Online: don't hit** (1)" in text
+    # Idle 10+ minutes may be hit (leaders agreed, 05/12/2026); under 10 may not.
+    assert 'LongIdle' in hit and 'idle 15m' in hit and 'Idler' not in hit and 'On]' not in hit
+    assert "Idle under 10 min: don't hit yet** (1)" in text and "Online: don't hit** (1)" in text
     assert 'out <t:10600:R>' in text and 'Torn → South Africa' in text
     assert 'first to **2,000** wins' in text and '5 of 29' in foot
     assert '—' not in text + foot
@@ -12921,15 +12923,21 @@ def test_term_war_tracker():
     assert ' 29s before)' in judge_attack(leave, 1, 2, {'9': ('Online', 4970.77)}, {}, T)[0][1]
     assert judge_attack(leave, 1, 2, {'9': ('Online', 4000)}, {}, T) == []  # snapshot too old
     assert judge_attack(leave, 1, 2, {'9': ('Offline', 4970)}, {}, T) == []
+    assert judge_attack(leave, 1, 2, {'9': ('Idle', 4970, 4300)}, {}, T) == []      # idle 11m+: allowed
+    assert judge_attack(leave, 1, 2, {'9': ('Idle', 4970, 4800)}, {}, T)[0][0] == 'check'  # idle 3m
     outside = dict(a, defender_faction=777)
     assert judge_attack(outside, 1, 2, {}, {}, T) == []                     # outside hits are fine
-    assert flight_breach(enemy[4], T) == 'Traveling from Torn to South Africa'
+    assert flight_breach(enemy[5], T) == 'Traveling from Torn to South Africa'
     assert flight_breach(mem(6, 'Rehab', 'Offline', 'Traveling', desc='Traveling from Torn to Switzerland'), T) is None
     assert flight_breach(enemy[0], T) is None
     # One breach card (Pat 05/12/2026), three sections, empty ones say so.
     from features.term_war import build_log
-    card = build_log({'them': ['❌ A hospitalized B'], 'check': ['C hit D']})
-    assert card.index('They broke') < card.index('Check this') < card.index('Our slips')
+    from features.term_war import rebucket
+    card = build_log({'them': ['❌ A hospitalized B'], 'check': ['C hit D'], 'fly': ['✈️ E · Torn → UK']})
+    assert card.index('Their attacks') < card.index('Their flights') < card.index('Check this') < card.index('Our slips')
+    # Items saved before attacks and flights were split move to their sections.
+    old = rebucket({'them': ['❌ A', '✈️ B'], 'check': ['🙈 ✈️ C', 'D hit E']})
+    assert old == {'them': ['❌ A'], 'check': ['D hit E'], 'fly': ['✈️ B'], 'us': ['✈️ C']}
     assert '(1)' in card and 'None so far' in card
     long = build_log({'them': [f'❌ hit number {i} ' + 'x' * 80 for i in range(200)]})
     assert len(long) <= 3900 and 'older not shown' in long and 'hit number 199' in long

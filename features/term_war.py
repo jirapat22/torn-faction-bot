@@ -45,7 +45,7 @@ TERM_WAR_FILE = os.path.join('data', 'term_war.json')
 PRIMEVAL_TERMS = {
     'win_score': 2000,            # first faction to this score is allowed to win, then both stop
     'warn_at': 0.9,               # "getting close" post at 90% of win_score
-    'idle_hittable': False,       # leaders hadn't agreed on idle: treat it as "don't hit"
+    'idle_ok_after': 600,         # idle 10+ minutes may be hit (leaders, 05/12/2026); None = never
     'allowed_country': 'Switzerland',   # flying only to rehab
     'banned_results': ('Mugged', 'Hospitalized'),   # leave only
 }
@@ -97,10 +97,13 @@ def classify(member, terms, now):
         return 'away', short_trip(st.get('description') or state)
     if online == 'Online':
         return 'online', ''
-    if online == 'Idle' and not terms.get('idle_hittable'):
-        return 'idle', ''
     mins = max(0, int((now - (act.get('timestamp') or now)) // 60))
-    return 'hit', (f'off {mins // 60}h{mins % 60:02d}m' if mins >= 60 else f'off {mins}m')
+    if online == 'Idle':
+        after = terms.get('idle_ok_after')
+        if after is None or mins * 60 < after:
+            return 'idle', f'idle {mins}m'
+    word = 'idle' if online == 'Idle' else 'off'
+    return 'hit', (f'{word} {mins // 60}h{mins % 60:02d}m' if mins >= 60 else f'{word} {mins}m')
 
 
 def build_board(enemy_name, enemy, ours_online, ours_total, score_us, score_them, terms, now):
@@ -114,6 +117,7 @@ def build_board(enemy_name, enemy, ours_online, ours_total, score_us, score_them
     # Hospital/jail: out soonest first, the next ones to become hittable.
     sections['out'].sort(key=lambda p: (p[0].get('status') or {}).get('until') or 0)
     win = terms['win_score']
+    after = terms.get('idle_ok_after')
 
     def names(rows, attack=False):
         if not rows:
@@ -129,9 +133,11 @@ def build_board(enemy_name, enemy, ours_online, ours_total, score_us, score_them
     lines = [f'**Score:** us **{score_us:,}** · {enemy_name} **{score_them:,}** · first to **{win:,}** wins'
              if score_us is not None and score_them is not None
              else "**Score:** Torn didn't answer, try again in a minute"]
-    blocks = [(f'✅ **Offline: OK to hit, leave only** ({len(sections["hit"])})', names(sections['hit'], attack=True))]
-    if not terms.get('idle_hittable'):
-        blocks.append((f"🟡 **Idle: don't hit** ({len(sections['idle'])})", names(sections['idle'])))
+    blocks = [((f'✅ **Offline or idle {after // 60}m+: OK to hit, leave only**' if after is not None
+               else '✅ **Offline: OK to hit, leave only**') + f' ({len(sections["hit"])})', names(sections['hit'], attack=True))]
+    idle_head = (f"🟡 **Idle under {after // 60} min: don't hit yet**" if after is not None
+                 else "🟡 **Idle: don't hit**")
+    blocks.append((f"{idle_head} ({len(sections['idle'])})", names(sections['idle'])))
     blocks += [(f"⛔ **Online: don't hit** ({len(sections['online'])})", names(sections['online'])),
                (f'🏥 **Hospital / jail** ({len(sections["out"])})', names(sections['out'])),
                (f'✈️ **Flying / abroad** ({len(sections["away"])})', names(sections['away']))]
@@ -164,18 +170,38 @@ def judge_attack(a, us, them, our_snap, their_snap, terms):
         out.append((side, f'❌ **{att}** {RESULT_WORDS.get(res, res.lower())} **{dfn}**{tail}'))
     elif res in ('Attacked', 'Mugged', 'Hospitalized'):
         # Hit someone who wasn't offline? Only judged from a fresh snapshot.
-        status, taken = snap.get(str(a.get('defender_id')), (None, 0))
-        if status and status != 'Offline' and 0 <= started - taken <= SNAPSHOT_MAX_AGE \
-                and not (status == 'Idle' and terms.get('idle_hittable')):
+        status, taken, last_ts = (tuple(snap.get(str(a.get('defender_id'))) or (None, 0)) + (None,))[:3]
+        after = terms.get('idle_ok_after')
+        idle_ok = status == 'Idle' and after is not None and last_ts and started - last_ts >= after
+        if status and status != 'Offline' and not idle_ok and 0 <= started - taken <= SNAPSHOT_MAX_AGE:
             # Only "possible": Torn's log doesn't record the target's status.
             out.append(('check', ('🙈 ' if side == 'us' else '') +
                         f'**{att}** hit **{dfn}** (showed **{status}** {int(started - taken)}s before){tail}'))
     return out
 
 
-BUCKETS = (('them', '❌ They broke the terms'),
+BUCKETS = (('them', '❌ Their attacks breaking the terms'),
+           ('fly', '✈️ Their flights breaking the terms'),
            ('check', '⚠️ Check this (possible, not proven)'),
            ('us', '🙈 Our slips'))
+
+
+def rebucket(breaches):
+    """Attacks and flights in their own sections (Pat 05/12/2026). Moves
+    items saved before the split; safe to run every time."""
+    b = {k: list(v) for k, v in (breaches or {}).items()}
+    for key in ('them', 'check'):
+        keep = []
+        for item in b.get(key) or []:
+            if '✈️' in item:
+                if item.startswith('🙈'):
+                    b.setdefault('us', []).append(item.replace('🙈 ', '', 1))
+                else:
+                    b.setdefault('fly', []).append(item)
+            else:
+                keep.append(item)
+        b[key] = keep
+    return b
 
 
 def build_log(breaches, limit=3900):
@@ -259,7 +285,9 @@ class TermWarTracker:
                     await self._finish()
             return
         self.end_strikes = 0
-        self._foot = (f'Terms: offline only · leave only · fly only to {terms["allowed_country"]} (rehab). '
+        after = terms.get('idle_ok_after')
+        who = f'offline (or idle {after // 60}m+)' if after is not None else 'offline'
+        self._foot = (f'Terms: hit {who} only · leave only · fly only to {terms["allowed_country"]} (rehab). '
                       f'Check items: look at the attack log before raising them.')
         if self.state.get('war_id') != war_id:
             self.state = {'war_id': war_id, 'cursor': ranked['start'], 'seen': [], 'sent': [],
@@ -281,9 +309,11 @@ class TermWarTracker:
         # before they started); only then is the snapshot replaced.
         await self._attacks(TORN_FACTION_ID, them, terms)
         if enemy is not None:
-            self.their_snap = {str(m['id']): ((m.get('last_action') or {}).get('status'), now) for m in enemy}
+            self.their_snap = {str(m['id']): ((m.get('last_action') or {}).get('status'), now,
+                                              (m.get('last_action') or {}).get('timestamp')) for m in enemy}
         if ours is not None:
-            self.our_snap = {str(m['id']): ((m.get('last_action') or {}).get('status'), now) for m in ours}
+            self.our_snap = {str(m['id']): ((m.get('last_action') or {}).get('status'), now,
+                                            (m.get('last_action') or {}).get('timestamp')) for m in ours}
         await self._flights(enemy, ours, enemy_f.get('name', 'Enemy'), terms)
         await self._score_alerts(mine.get('score'), enemy_f.get('score'), enemy_f.get('name', 'Enemy'), terms)
         if enemy is not None:
@@ -320,7 +350,7 @@ class TermWarTracker:
         card be in one'), edited in place and pinned, kept after the war."""
         if not found:
             return
-        b = self.state.setdefault('breaches', {})
+        b = self.state['breaches'] = rebucket(self.state.get('breaches'))
         for side, text in found:
             b.setdefault(side, []).append(text)
         self._save()
@@ -330,7 +360,7 @@ class TermWarTracker:
         ch = self._channel()
         if ch is None:
             return
-        b = self.state.get('breaches') or {}
+        b = self.state['breaches'] = rebucket(self.state.get('breaches'))
         color = discord.Color.red() if b.get('them') else discord.Color.gold()
         embed = discord.Embed(title=f'🚨 Term breaches · updated {tct(time.time())}',
                               description=build_log(b), color=color)
@@ -408,7 +438,7 @@ class TermWarTracker:
                 key = str(m.get('id'))
                 if desc and flagged.get(key) != desc.split(' to ')[-1]:
                     flagged[key] = desc.split(' to ')[-1]
-                    found.append(('check' if first else side, ('🙈 ' if side == 'us' and first else '') +
+                    found.append(('fly' if side == 'them' else 'us',
                                   f'✈️ {profile_link(m.get("id"), m.get("name", "?"))} · {short_trip(desc)}'
                                         f'\n└ seen {tct(time.time())}{note}'))
                 elif not desc:
