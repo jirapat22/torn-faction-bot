@@ -12924,7 +12924,10 @@ def test_term_war_tracker():
     assert judge_attack(leave, 1, 2, {'9': ('Online', 4000)}, {}, T) == []  # snapshot too old
     assert judge_attack(leave, 1, 2, {'9': ('Offline', 4970)}, {}, T) == []
     assert judge_attack(leave, 1, 2, {'9': ('Idle', 4970, 4300)}, {}, T) == []      # idle 11m+: allowed
-    assert judge_attack(leave, 1, 2, {'9': ('Idle', 4970, 4800)}, {}, T)[0][0] == 'check'  # idle 3m
+    # Torn's last action time decides it (auto-confirm, Pat 05/12/2026):
+    side, txt = judge_attack(leave, 1, 2, {'9': ('Idle', 4970, 4800)}, {}, T)[0]   # active 3m20s before
+    assert side == 'them' and 'who was active 3m 20s before the hit' in txt
+    assert judge_attack(leave, 1, 2, {'9': ('Online', 4970, 4990)}, {}, T)[0][1].count('active 10s before') == 1
     outside = dict(a, defender_faction=777)
     assert judge_attack(outside, 1, 2, {}, {}, T) == []                     # outside hits are fine
     assert flight_breach(enemy[5], T) == 'Traveling from Torn to South Africa'

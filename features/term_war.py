@@ -172,11 +172,21 @@ def judge_attack(a, us, them, our_snap, their_snap, terms):
         # Hit someone who wasn't offline? Only judged from a fresh snapshot.
         status, taken, last_ts = (tuple(snap.get(str(a.get('defender_id'))) or (None, 0)) + (None,))[:3]
         after = terms.get('idle_ok_after')
-        idle_ok = status == 'Idle' and after is not None and last_ts and started - last_ts >= after
-        if status and status != 'Offline' and not idle_ok and 0 <= started - taken <= SNAPSHOT_MAX_AGE:
-            # Only "possible": Torn's log doesn't record the target's status.
-            out.append(('check', ('🙈 ' if side == 'us' else '') +
-                        f'**{att}** hit **{dfn}** (showed **{status}** {int(started - taken)}s before){tail}'))
+        fresh = 0 <= started - taken <= SNAPSHOT_MAX_AGE
+        if status in ('Online', 'Idle') and fresh:
+            if last_ts and after is not None:
+                # Torn's own "last action" time from the check before the hit:
+                # they DID something at last_ts, so at the hit they had been
+                # inactive at most this long. Under the idle limit = a real
+                # breach, not a guess (Pat 05/12/2026: auto-confirm).
+                gap = started - last_ts
+                if gap < after:
+                    out.append((side, f'❌ **{att}** hit **{dfn}**, who was active {_dur(gap)} before the hit{tail}'))
+            else:
+                # No last action time (or no idle rule): only "possible" (Torn's log doesn't
+                # record the target's status).
+                out.append(('check', ('🙈 ' if side == 'us' else '') +
+                            f'**{att}** hit **{dfn}** (showed **{status}** {int(started - taken)}s before){tail}'))
     return out
 
 
@@ -240,6 +250,11 @@ def build_log(breaches, limit=3900, buckets=ATTACK_BUCKETS, small=False):
         hidden[k] += 1
         text = render()
     return text
+
+
+def _dur(sec):
+    sec = max(0, int(sec))
+    return f'{sec // 60}m {sec % 60:02d}s' if sec >= 60 else f'{sec}s'
 
 
 def flight_breach(member, terms):
