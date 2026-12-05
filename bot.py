@@ -372,6 +372,10 @@ async def on_ready():
         from config import WAR_TRACKER_CHANNEL_ID
         term_war_tracker = TermWarTracker(bot, WAR_TRACKER_CHANNEL_ID,
                                           verification_system.config.get('verified_role_id'))
+        # The breach card's 🔎 Review button (management confirms "check this").
+        from features.term_war import ReviewView
+        bot.term_war_tracker = term_war_tracker
+        bot.add_view(ReviewView())
 
         # Target board and retals. Needs verification for the verified role
         # (who may add targets, and who can see the channel it creates).

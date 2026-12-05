@@ -12940,6 +12940,17 @@ def test_term_war_tracker():
     small = build_log({'fly': ['✈️ [X](u) · Japan → Torn\n└ seen 18:59 TCT · may have left before the war']},
                       buckets=FLIGHT_BUCKETS, small=True)
     assert '[X](u) · Japan → Torn · 18:59 TCT*' in small and '└' not in small   # one line each
+    # Management review (🔎 button): confirm moves an item, dismiss removes it.
+    import features.term_war as tw
+    tr = tw.TermWarTracker.__new__(tw.TermWarTracker)
+    tr.state = {'breaches': {'check': ['**A** hit **B** (showed **Online** 9s before)\n└ 19:00 TCT',
+                                       '🙈 **C** hit **D** (x)\n└ 19:05 TCT']}}
+    tr._save = lambda: None
+    assert tr.resolve(tr.state['breaches']['check'][0], True, 'Pat')
+    assert tr.state['breaches']['them'][0].startswith('❌ **A** hit') and 'confirmed by Pat' in tr.state['breaches']['them'][0]
+    assert not tr.resolve('gone', True, 'Pat')                                # already decided
+    assert tr.resolve('🙈 **C** hit **D** (x)\n└ 19:05 TCT', True, 'Pat') and tr.state['breaches']['us'][0].startswith('❌ **C**')
+    assert tw._plain('🙈 **C** hit [D](u) (x)\n└ t') == '(ours) C hit D (x)'
     # Items saved before attacks and flights were split move to their sections.
     old = rebucket({'them': ['❌ A', '✈️ B'], 'check': ['🙈 ✈️ C', 'D hit E']})
     assert old == {'them': ['❌ A'], 'check': ['D hit E'], 'fly': ['✈️ B'], 'us_fly': ['✈️ C'], 'us': []}

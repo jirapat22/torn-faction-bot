@@ -33,7 +33,7 @@ import time
 import discord
 
 from config import TORN_FACTION_ID
-from utils.helpers import load_json, save_json
+from utils.helpers import is_management, load_json, save_json
 from utils.torn_api import _make_api_request, fetch_faction_attacks
 
 logger = logging.getLogger(__name__)
@@ -397,17 +397,35 @@ class TermWarTracker:
         if mid:
             try:
                 msg = await ch.fetch_message(mid)
-                await msg.edit(embeds=embeds)
+                await msg.edit(embeds=embeds, view=ReviewView())
                 return
             except discord.NotFound:
                 pass
-        msg = await ch.send(embeds=embeds)
+        msg = await ch.send(embeds=embeds, view=ReviewView())
         self.state['log_id'] = msg.id
         self._save()
         try:
             await msg.pin()
         except discord.HTTPException as e:
             logger.warning(f'Term war breach card: could not pin: {e}')
+
+    def resolve(self, item, confirm, by):
+        """Management's verdict on a 'Check this' item: confirmed moves it to
+        Theirs or Ours (marked), dismissed takes it off. False when the item
+        is no longer there (someone else already decided)."""
+        b = self.state.get('breaches') or {}
+        check = b.get('check') or []
+        if item not in check:
+            return False
+        check.remove(item)
+        if confirm:
+            ours = item.startswith('🙈 ')
+            text = ('❌ ' + item[2:].lstrip() if ours else '❌ ' + item) + f' · ✅ confirmed by {by}'
+            b.setdefault('us' if ours else 'them', []).append(text)
+        else:
+            b.setdefault('dismissed', []).append(f'{item} · dismissed by {by}')
+        self._save()
+        return True
 
     async def _absorb_old_posts(self):
         """One-off: breaches posted as separate cards before the single card
@@ -535,3 +553,74 @@ class TermWarTracker:
         self.state = {}
         self.end_strikes = 0
         self._save()
+
+
+def _plain(item):
+    """A breach line as plain text for a menu label (no markdown or links)."""
+    import re
+    t = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', item.split('\n')[0])
+    return t.replace('**', '').replace('🙈 ', '(ours) ')[:100]
+
+
+class ReviewView(discord.ui.View):
+    """🔎 Review on the breach card (Pat 05/12/2026: 'for management to
+    confirm'). Persistent: one fixed custom_id, the items are read from the
+    tracker when pressed, so it keeps working after a restart."""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label='Review "check this"', emoji='🔎', style=discord.ButtonStyle.secondary,
+                       custom_id='termwar:review')
+    async def review(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not is_management(interaction):
+            await interaction.response.send_message('Only management can confirm breaches.', ephemeral=True)
+            return
+        tracker = getattr(interaction.client, 'term_war_tracker', None)
+        items = ((tracker.state.get('breaches') or {}).get('check') or []) if tracker else []
+        if not items:
+            await interaction.response.send_message('Nothing waiting in "Check this" 👍', ephemeral=True)
+            return
+        await interaction.response.send_message('Pick one to decide:', view=_PickView(tracker, items[:25]),
+                                                ephemeral=True)
+
+
+class _PickView(discord.ui.View):
+    def __init__(self, tracker, items):
+        super().__init__(timeout=300)
+        self.tracker = tracker
+        self.items = items
+        sel = discord.ui.Select(placeholder='Which one?', options=[
+            discord.SelectOption(label=_plain(it), value=str(i)) for i, it in enumerate(items)])
+        sel.callback = self.picked
+        self.add_item(sel)
+
+    async def picked(self, interaction: discord.Interaction):
+        item = self.items[int(interaction.data['values'][0])]
+        await interaction.response.edit_message(
+            content=f'**{_plain(item)}**\n{item.split(chr(10))[-1]}\nWas this a breach? (check the attack log first)',
+            view=_DecideView(self.tracker, item))
+
+
+class _DecideView(discord.ui.View):
+    def __init__(self, tracker, item):
+        super().__init__(timeout=300)
+        self.tracker = tracker
+        self.item = item
+
+    async def _do(self, interaction, confirm):
+        ok = self.tracker.resolve(self.item, confirm, interaction.user.display_name)
+        if ok:
+            await self.tracker._log()
+            logger.info(f'Term war: {interaction.user} {"confirmed" if confirm else "dismissed"}: {_plain(self.item)}')
+        msg = ('✅ Marked as a breach.' if confirm else '🗑 Taken off the list.') if ok else \
+            'Someone already decided that one.'
+        await interaction.response.edit_message(content=msg, view=None)
+
+    @discord.ui.button(label='Breach', emoji='✅', style=discord.ButtonStyle.danger)
+    async def yes(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._do(interaction, True)
+
+    @discord.ui.button(label='Not a breach', emoji='🗑', style=discord.ButtonStyle.secondary)
+    async def no(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._do(interaction, False)
