@@ -123,6 +123,7 @@ event_reminder_manager = None
 stakeout_manager = None
 fly_tracker = None
 territory_tracker = None   # territory wars (features/territory.py)
+term_war_tracker = None    # termed ranked wars (features/term_war.py)
 chain_event_manager = None
 target_manager = None
 chain_log = None
@@ -189,7 +190,7 @@ async def on_ready():
     """Called when the bot successfully connects to Discord"""
     global inactivity_tracker, chain_tracker, war_tracker, verification_system
     global role_sync_manager, activity_profile_manager, enemy_watchlist, availability_manager
-    global event_reminder_manager, stakeout_manager, fly_tracker, territory_tracker, _initialized
+    global event_reminder_manager, stakeout_manager, fly_tracker, territory_tracker, term_war_tracker, _initialized
     global strike_manager, chain_event_manager, target_manager, chain_log, rules_store, incoming_attacks
 
     try:
@@ -364,6 +365,14 @@ async def on_ready():
         from features.territory import TerritoryTracker
         territory_tracker = TerritoryTracker(bot)
 
+        # Termed ranked wars (terms agreed between leaders, e.g. vs Primeval
+        # 05/12/2026): enemy board, breach watch, win-score alert in
+        # #war-tracker (features/term_war.py). Pings the Ascended Punks role.
+        from features.term_war import TermWarTracker
+        from config import WAR_TRACKER_CHANNEL_ID
+        term_war_tracker = TermWarTracker(bot, WAR_TRACKER_CHANNEL_ID,
+                                          verification_system.config.get('verified_role_id'))
+
         # Target board and retals. Needs verification for the verified role
         # (who may add targets, and who can see the channel it creates).
         from features.targets import TargetManager, RetalView, setup_target_commands
@@ -492,6 +501,8 @@ async def on_ready():
             member_launch_check.start()
         if not territory_check.is_running():
             territory_check.start()
+        if not term_war_check.is_running():
+            term_war_check.start()
 
         if not loop_watchdog.is_running():
             loop_watchdog.start()
@@ -1047,6 +1058,22 @@ async def territory_check():
         logger.error(f'Error in territory check: {e!r}')
 
 
+@tasks.loop(minutes=1)
+async def term_war_check():
+    """Termed ranked wars only (features/term_war.py): the enemy board,
+    breach watch and win-score alert. Does nothing for a normal war."""
+    try:
+        if term_war_tracker is not None:
+            await term_war_tracker.tick()
+    except Exception as e:
+        logger.error(f'Error in term war check: {e!r}')
+
+
+@term_war_check.before_loop
+async def before_term_war_check():
+    await bot.wait_until_ready()
+
+
 @territory_check.before_loop
 async def before_territory_check():
     await bot.wait_until_ready()
@@ -1079,6 +1106,7 @@ def _background_loops():
         'incoming_attacks_check': incoming_attacks_check,
         'member_launch_check': member_launch_check,
         'territory_check': territory_check,
+        'term_war_check': term_war_check,
     }
 
 

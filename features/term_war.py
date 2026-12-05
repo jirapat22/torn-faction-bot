@@ -1,0 +1,357 @@
+"""
+Termed war tracker (Pat, 05/12/2026, first used on the termed war vs Primeval).
+
+A termed war is a ranked war where both leaders agreed extra rules (terms),
+for example "only hit offline people, leave only, no flying". Torn does not
+know about terms, so the bot watches them itself, every minute, in
+#war-tracker:
+
+- a pinned BOARD of the enemy faction: who is offline and hittable, who is
+  idle/online (don't hit), who is in hospital/jail/flying, plus the score
+  against the agreed win score and how many of ours are online;
+- BREACH WATCH: an evidence post when they mug/hosp one of us, hit one of
+  us who showed online, or fly anywhere but the allowed country;
+- OUR SLIPS: the same checks on our own members, so management can sort it
+  out before it becomes a fight;
+- the WIN SCORE alert: once when a side gets close, then "STOP HITTING"
+  with a role ping when a side reaches it.
+
+Terms are a simple template in code (Pat: "save this as template for now,
+don't think we use that much"): add the war id to TERMED_WARS with a copy
+of the terms dict. A war that is not in TERMED_WARS is left alone.
+
+Online checks use the bot's own snapshot of both rosters, taken every
+minute. Torn's attacks log does not say whether the target was online, so
+a hit on someone who "showed online" is always labelled "possible", never
+proof, and hits from before the bot was watching can't be checked at all.
+"""
+
+import logging
+import os
+import time
+
+import discord
+
+from config import TORN_FACTION_ID
+from utils.helpers import load_json, save_json
+from utils.torn_api import _make_api_request, fetch_faction_attacks
+
+logger = logging.getLogger(__name__)
+
+TERM_WAR_FILE = os.path.join('data', 'term_war.json')
+
+# The terms agreed with Primeval (04/12/2026). Copy this dict for another
+# termed war and change what differs.
+PRIMEVAL_TERMS = {
+    'win_score': 2000,            # first faction to this score is allowed to win, then both stop
+    'warn_at': 0.9,               # "getting close" post at 90% of win_score
+    'idle_hittable': False,       # leaders hadn't agreed on idle: treat it as "don't hit"
+    'allowed_country': 'Switzerland',   # flying only to rehab
+    'banned_results': ('Mugged', 'Hospitalized'),   # leave only
+}
+TERMED_WARS = {53951: PRIMEVAL_TERMS}
+
+# How long a roster snapshot stays valid as "their status when the hit
+# started". The bot checks every minute, so anything older is a guess.
+SNAPSHOT_MAX_AGE = 90
+SEEN_KEEP = 3000          # attack ids remembered (a war is a few thousand at most)
+ATTACK_PAGES_PER_TICK = 10
+RESULT_WORDS = {'Mugged': 'mugged', 'Hospitalized': 'hospitalized'}
+
+
+def attack_log_link(code):
+    return f'https://www.torn.com/loader.php?sid=attackLog&ID={code}'
+
+
+def profile_link(pid, name):
+    return f'[{name}](https://www.torn.com/profiles.php?XID={pid})'
+
+
+def tct(ts):
+    return time.strftime('%H:%M', time.gmtime(ts)) + ' TCT'
+
+
+def classify(member, terms, now):
+    """Which board section one enemy goes in, and the short text after the name."""
+    st = member.get('status') or {}
+    state = st.get('state') or ''
+    act = (member.get('last_action') or {})
+    online = act.get('status') or 'Offline'
+    if state in ('Hospital', 'Jail', 'Federal'):
+        until = st.get('until')
+        return 'out', (f'{"🏥" if state == "Hospital" else "⛓️"} out <t:{int(until)}:R>' if until else state)
+    if state in ('Traveling', 'Abroad'):
+        return 'away', st.get('description') or state
+    if online == 'Online':
+        return 'online', ''
+    if online == 'Idle' and not terms.get('idle_hittable'):
+        return 'idle', ''
+    mins = max(0, int((now - (act.get('timestamp') or now)) // 60))
+    return 'hit', (f'off {mins // 60}h{mins % 60:02d}m' if mins >= 60 else f'off {mins}m')
+
+
+def build_board(enemy_name, enemy, ours_online, ours_total, score_us, score_them, terms, now):
+    """The pinned board's text (pure, tested). enemy = v2 members list."""
+    sections = {'hit': [], 'idle': [], 'online': [], 'out': [], 'away': []}
+    for m in enemy:
+        where, extra = classify(m, terms, now)
+        sections[where].append((m, extra))
+    # Hittable: longest offline first (least likely to log in mid-fight).
+    sections['hit'].sort(key=lambda p: (p[0].get('last_action') or {}).get('timestamp') or 0)
+    # Hospital/jail: out soonest first, the next ones to become hittable.
+    sections['out'].sort(key=lambda p: (p[0].get('status') or {}).get('until') or 0)
+    win = terms['win_score']
+
+    def names(rows, attack=False):
+        if not rows:
+            return 'Nobody right now'
+        out = []
+        for m, extra in rows:
+            name = m.get('name', '?')
+            link = (f'[{name}](https://www.torn.com/loader.php?sid=attack&user2ID={m.get("id")})' if attack
+                    else profile_link(m.get('id'), name))
+            out.append(f'{link} · {extra}' if extra else link)
+        return ('\n' if attack or any(e for _, e in rows) else ', ').join(out)
+
+    lines = [f'**Score:** us **{score_us:,}** · {enemy_name} **{score_them:,}** · first to **{win:,}** wins'
+             if score_us is not None and score_them is not None
+             else "**Score:** Torn didn't answer, try again in a minute"]
+    blocks = [(f'✅ **Offline: OK to hit, leave only** ({len(sections["hit"])})', names(sections['hit'], attack=True))]
+    if not terms.get('idle_hittable'):
+        blocks.append((f"🟡 **Idle: don't hit** ({len(sections['idle'])})", names(sections['idle'])))
+    blocks += [(f"⛔ **Online: don't hit** ({len(sections['online'])})", names(sections['online'])),
+               (f'🏥 **Hospital / jail** ({len(sections["out"])})', names(sections['out'])),
+               (f'✈️ **Flying / abroad** ({len(sections["away"])})', names(sections['away']))]
+    for head, body in blocks:
+        lines += ['', head, body]
+    text = '\n'.join(lines)
+    foot = (f'Ours online: {ours_online} of {ours_total} · ' if ours_total else '') + \
+        'Checked every minute: open their profile right before you hit.'
+    return text[:4000], foot
+
+
+def judge_attack(a, us, them, our_snap, their_snap, terms):
+    """Breaches in one attack, as (side, text) pairs. side 'them' = they broke
+    the terms, 'us' = one of ours did. Pure, tested."""
+    out = []
+    res = a.get('result')
+    started = a.get('timestamp_started') or 0
+    att, dfn = a.get('attacker_name') or 'Someone', a.get('defender_name') or '?'
+    when = tct(started)
+    link = attack_log_link(a.get('code')) if a.get('code') else None
+    tail = f' · {when}' + (f' · [attack log]({link})' if link else '')
+    pair = (a.get('attacker_faction'), a.get('defender_faction'))
+    if pair == (them, us):
+        side, snap = 'them', our_snap
+    elif pair == (us, them):
+        side, snap = 'us', their_snap
+    else:
+        return out
+    if res in terms['banned_results']:
+        out.append((side, f'❌ **{att}** {RESULT_WORDS.get(res, res.lower())} **{dfn}**{tail}'))
+    elif res in ('Attacked', 'Mugged', 'Hospitalized'):
+        # Hit someone who wasn't offline? Only judged from a fresh snapshot.
+        status, taken = snap.get(str(a.get('defender_id')), (None, 0))
+        if status and status != 'Offline' and 0 <= started - taken <= SNAPSHOT_MAX_AGE \
+                and not (status == 'Idle' and terms.get('idle_hittable')):
+            out.append((side, f'⚠️ Possible: **{att}** hit **{dfn}**, who showed **{status}** at the '
+                              f'bot\'s check {started - taken}s before{tail}'))
+    return out
+
+
+def flight_breach(member, terms):
+    """Text for a member flying/abroad somewhere not allowed, else None."""
+    st = member.get('status') or {}
+    if st.get('state') not in ('Traveling', 'Abroad'):
+        return None
+    desc = st.get('description') or st.get('state')
+    allowed = terms.get('allowed_country')
+    if allowed and allowed.lower() in desc.lower():
+        return None
+    return desc
+
+
+class TermWarTracker:
+    def __init__(self, bot, channel_id, ping_role_id=None):
+        self.bot = bot
+        self.channel_id = channel_id
+        self.ping_role_id = ping_role_id
+        self.state = load_json(TERM_WAR_FILE, {}) or {}
+        self.our_snap = {}     # torn id -> (last_action status, when checked)
+        self.their_snap = {}
+        self.end_strikes = 0
+
+    def _save(self):
+        save_json(TERM_WAR_FILE, self.state)
+
+    def _channel(self):
+        return self.bot.get_channel(self.channel_id)
+
+    async def _post(self, text, color, title):
+        ch = self._channel()
+        if ch is None:
+            return
+        for i in range(0, len(text), 3800):    # embeds cap at 4096
+            await ch.send(embed=discord.Embed(title=title, description=text[i:i + 3800], color=color))
+
+    async def tick(self):
+        wars = await _make_api_request('v2/faction/wars', cache_seconds=0)
+        if wars is None:
+            return     # Torn down: change nothing
+        ranked = (wars.get('wars') or {}).get('ranked') or {}
+        war_id = ranked.get('war_id')
+        terms = TERMED_WARS.get(war_id)
+        live = bool(ranked) and not ranked.get('winner') and not ranked.get('end') \
+            and (ranked.get('start') or 0) <= time.time()
+        if not terms or not live:
+            # Over (or never termed): only act on two reads in a row.
+            if self.state.get('war_id'):
+                self.end_strikes += 1
+                if self.end_strikes >= 2:
+                    await self._finish()
+            return
+        self.end_strikes = 0
+        if self.state.get('war_id') != war_id:
+            self.state = {'war_id': war_id, 'cursor': ranked['start'], 'seen': [], 'sent': [],
+                          'flights': {}, 'board_id': None}
+            self._save()
+        facs = ranked.get('factions') or []
+        mine = next((f for f in facs if f.get('id') == TORN_FACTION_ID), {})
+        enemy_f = next((f for f in facs if f.get('id') != TORN_FACTION_ID), {})
+        them = enemy_f.get('id')
+
+        now = time.time()
+        enemy = await _make_api_request(f'v2/faction/{them}/members', cache_seconds=0)
+        ours = await _make_api_request(f'v2/faction/{TORN_FACTION_ID}/members', cache_seconds=0)
+        enemy = (enemy or {}).get('members') if enemy is not None else None
+        ours = (ours or {}).get('members') if ours is not None else None
+        # New hits are judged against the PREVIOUS minute's snapshot (taken
+        # before they started); only then is the snapshot replaced.
+        await self._attacks(TORN_FACTION_ID, them, terms)
+        if enemy is not None:
+            self.their_snap = {str(m['id']): ((m.get('last_action') or {}).get('status'), now) for m in enemy}
+        if ours is not None:
+            self.our_snap = {str(m['id']): ((m.get('last_action') or {}).get('status'), now) for m in ours}
+        await self._flights(enemy, ours, enemy_f.get('name', 'Enemy'), terms)
+        await self._score_alerts(mine.get('score'), enemy_f.get('score'), enemy_f.get('name', 'Enemy'), terms)
+        if enemy is not None:
+            online = sum(1 for m in ours or [] if (m.get('last_action') or {}).get('status') == 'Online')
+            await self._board(enemy_f.get('name', 'Enemy'), enemy, online, len(ours or []),
+                              mine.get('score'), enemy_f.get('score'), terms, now)
+
+    async def _attacks(self, us, them, terms):
+        """Read the attacks log from the cursor (from the war start on the
+        first run, so the whole war is checked) and post any breaches."""
+        seen = set(self.state.get('seen') or [])
+        found = []
+        cur = self.state.get('cursor') or 0
+        for _ in range(ATTACK_PAGES_PER_TICK):
+            page = await fetch_faction_attacks(from_ts=cur, sort='asc')
+            if page is None:
+                break     # unreadable: keep the cursor, try again next tick
+            new = [(k, v) for k, v in page.items() if k not in seen]
+            for k, a in sorted(new, key=lambda kv: kv[1].get('timestamp_started') or 0):
+                seen.add(k)
+                found += judge_attack(a, us, them, self.our_snap, self.their_snap, terms)
+            if page:
+                # 'from' is inclusive: re-read the boundary second, ids dedupe.
+                cur = max(cur, max(v.get('timestamp_started') or 0 for v in page.values()))
+            if len(page) < 100 or not new:
+                break
+        self.state['cursor'] = cur
+        self.state['seen'] = list(seen)[-SEEN_KEEP:]
+        self._save()
+        await self._report(found)
+
+    async def _report(self, found):
+        theirs = [t for s, t in found if s == 'them']
+        mine = [t for s, t in found if s == 'us']
+        if theirs:
+            await self._post('\n'.join(theirs), discord.Color.red(), '🚨 Breach watch: they broke the terms')
+        if mine:
+            await self._post('\n'.join(mine), discord.Color.orange(), '🙈 Our slip: one of ours broke the terms')
+
+    async def _flights(self, enemy, ours, enemy_name, terms):
+        flagged = self.state.setdefault('flights', {})
+        # Torn never says when a flight took off, so anyone already away at
+        # the first check may have left before the war started.
+        first = not self.state.get('flights_checked')
+        note = ' · already away at the first check, may have left before the war' if first else ''
+        found = []
+        for side, members in (('them', enemy), ('us', ours)):
+            if members is None:
+                continue     # unreadable roster: no news is not "nobody flying"
+            for m in members:
+                desc = flight_breach(m, terms)
+                key = str(m.get('id'))
+                if desc and flagged.get(key) != desc.split(' to ')[-1]:
+                    flagged[key] = desc.split(' to ')[-1]
+                    found.append((side, f'✈️ {profile_link(m.get("id"), m.get("name", "?"))}: {desc} '
+                                        f'(only {terms["allowed_country"]} for rehab is allowed) · {tct(time.time())}{note}'))
+                elif not desc:
+                    flagged.pop(key, None)
+        if enemy is not None and ours is not None:
+            self.state['flights_checked'] = True
+        self._save()
+        await self._report(found)
+
+    async def _score_alerts(self, us_score, them_score, enemy_name, terms):
+        if us_score is None or them_score is None:
+            return
+        win = terms['win_score']
+        sent = self.state.setdefault('sent', [])
+        ping = f'<@&{self.ping_role_id}> ' if self.ping_role_id else ''
+        allowed = discord.AllowedMentions(roles=True)
+        ch = self._channel()
+        if ch is None:
+            return
+        for who, score in (('We', us_score), (enemy_name, them_score)):
+            if score >= win and f'stop:{who}' not in sent:
+                sent.append(f'stop:{who}')
+                self._save()
+                await ch.send(f'{ping}🛑 **STOP HITTING.** {who} reached **{score:,}** (the agreed {win:,}). '
+                              f'The leaders will sort it out from here.', allowed_mentions=allowed)
+            elif score >= win * terms.get('warn_at', 0.9) and f'warn:{who}' not in sent and score < win:
+                sent.append(f'warn:{who}')
+                self._save()
+                await ch.send(f'⏳ {who} {"are" if who == "We" else "is"} at **{score:,}** of {win:,}. '
+                              f'Get ready to stop hitting at {win:,}.')
+
+    async def _board(self, enemy_name, enemy, online, total, s_us, s_them, terms, now):
+        ch = self._channel()
+        if ch is None:
+            return
+        text, foot = build_board(enemy_name, enemy, online, total, s_us, s_them, terms, now)
+        embed = discord.Embed(title=f'⚔️ Termed war vs {enemy_name}: who can I hit?', description=text,
+                              color=discord.Color.dark_green())
+        embed.set_footer(text=foot)
+        mid = self.state.get('board_id')
+        if mid:
+            try:
+                msg = await ch.fetch_message(mid)
+                await msg.edit(embed=embed)
+                return
+            except discord.NotFound:
+                pass
+        msg = await ch.send(embed=embed)
+        self.state['board_id'] = msg.id
+        self._save()
+        try:
+            await msg.pin()
+        except discord.HTTPException as e:
+            logger.warning(f'Term war board: could not pin: {e}')
+
+    async def _finish(self):
+        """War over: the board goes, the breach posts stay (Pat: keep them)."""
+        ch = self._channel()
+        mid = self.state.get('board_id')
+        if ch is not None and mid:
+            try:
+                msg = await ch.fetch_message(mid)
+                await msg.delete()
+            except discord.HTTPException:
+                pass
+        logger.info(f'Term war {self.state.get("war_id")} over, board removed')
+        self.state = {}
+        self.end_strikes = 0
+        self._save()
