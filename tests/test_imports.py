@@ -12928,6 +12928,14 @@ def test_term_war_tracker():
     side, txt = judge_attack(leave, 1, 2, {'9': ('Idle', 4970, 4800)}, {}, T)[0]   # active 3m20s before
     assert side == 'them' and 'who was active 3m 20s before the hit' in txt
     assert judge_attack(leave, 1, 2, {'9': ('Online', 4970, 4990)}, {}, T)[0][1].count('active 10s before') == 1
+    # Pause (management button): any hit of ours after it is a slip; after
+    # they reach 2,000 any hit of theirs is a breach (Pat 05/12/2026).
+    ours = dict(leave, attacker_faction=1, defender_faction=2)
+    assert judge_attack(ours, 1, 2, {}, {}, T, paused_at=4000)[0] == ('us', judge_attack(ours, 1, 2, {}, {}, T, paused_at=4000)[0][1])
+    assert 'during the pause' in judge_attack(ours, 1, 2, {}, {}, T, paused_at=4000)[0][1]
+    assert judge_attack(ours, 1, 2, {}, {}, T, paused_at=6000) == []          # hit before the pause
+    assert 'after they reached 2,000' in judge_attack(leave, 1, 2, {}, {}, T, them_done_at=4000)[0][1]
+    assert judge_attack(dict(ours, result='Assist'), 1, 2, {}, {}, T, paused_at=4000) == []
     outside = dict(a, defender_faction=777)
     assert judge_attack(outside, 1, 2, {}, {}, T) == []                     # outside hits are fine
     assert flight_breach(enemy[5], T) == 'Traveling from Torn to South Africa'

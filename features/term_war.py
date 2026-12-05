@@ -149,9 +149,13 @@ def build_board(enemy_name, enemy, ours_online, ours_total, score_us, score_them
     return text[:4000], foot
 
 
-def judge_attack(a, us, them, our_snap, their_snap, terms):
+def judge_attack(a, us, them, our_snap, their_snap, terms, paused_at=None, them_done_at=None):
     """Breaches in one attack, as (side, text) pairs. side 'them' = they broke
-    the terms, 'us' = one of ours did. Pure, tested."""
+    the terms, 'us' = one of ours did. Pure, tested.
+    paused_at: management pressed Pause (we let them catch up to the win
+    score), so ANY hit of ours on them after it is a slip. them_done_at: they
+    reached the win score and agreed to stop, so any hit of theirs after it
+    is a breach (Pat 05/12/2026)."""
     out = []
     res = a.get('result')
     started = a.get('timestamp_started') or 0
@@ -165,6 +169,13 @@ def judge_attack(a, us, them, our_snap, their_snap, terms):
     elif pair == (us, them):
         side, snap = 'us', their_snap
     else:
+        return out
+    real_hit = res in ('Attacked', 'Mugged', 'Hospitalized')
+    if side == 'us' and paused_at and started >= paused_at and real_hit:
+        out.append(('us', f'❌ **{att}** hit **{dfn}** during the pause{tail}'))
+        return out
+    if side == 'them' and them_done_at and started >= them_done_at and real_hit:
+        out.append(('them', f'❌ **{att}** hit **{dfn}** after they reached {terms["win_score"]:,}{tail}'))
         return out
     if res in terms['banned_results']:
         out.append((side, f'❌ **{att}** {RESULT_WORDS.get(res, res.lower())} **{dfn}**{tail}'))
@@ -368,7 +379,8 @@ class TermWarTracker:
             new = [(k, v) for k, v in page.items() if k not in seen]
             for k, a in sorted(new, key=lambda kv: kv[1].get('timestamp_started') or 0):
                 seen.add(k)
-                found += judge_attack(a, us, them, self.our_snap, self.their_snap, terms)
+                found += judge_attack(a, us, them, self.our_snap, self.their_snap, terms,
+                                      self.state.get('paused_at'), self.state.get('them_done_at'))
             if page:
                 # 'from' is inclusive: re-read the boundary second, ids dedupe.
                 cur = max(cur, max(v.get('timestamp_started') or 0 for v in page.values()))
@@ -423,6 +435,16 @@ class TermWarTracker:
             await msg.pin()
         except discord.HTTPException as e:
             logger.warning(f'Term war breach card: could not pin: {e}')
+
+    def set_pause(self, on, by):
+        """Management's ⏸️ Pause / ▶️ Resume on the board."""
+        if on:
+            self.state['paused_at'] = time.time()
+            self.state['paused_by'] = by
+        else:
+            self.state.pop('paused_at', None)
+            self.state.pop('paused_by', None)
+        self._save()
 
     def resolve(self, item, confirm, by):
         """Management's verdict on a 'Check this' item: confirmed moves it to
@@ -518,35 +540,60 @@ class TermWarTracker:
         ch = self._channel()
         if ch is None:
             return
-        for who, score in (('We', us_score), (enemy_name, them_score)):
-            if score >= win and f'stop:{who}' not in sent:
-                sent.append(f'stop:{who}')
-                self._save()
-                await ch.send(f'{ping}🛑 **STOP HITTING.** {who} reached **{score:,}** (the agreed {win:,}). '
-                              f'The leaders will sort it out from here.', allowed_mentions=allowed)
-            elif score >= win * terms.get('warn_at', 0.9) and f'warn:{who}' not in sent and score < win:
-                sent.append(f'warn:{who}')
-                self._save()
-                await ch.send(f'⏳ {who} {"are" if who == "We" else "is"} at **{score:,}** of {win:,}. '
-                              f'Get ready to stop hitting at {win:,}.')
+        warn = win * terms.get('warn_at', 0.9)
+
+        async def once(key, text, pinged=False):
+            if key in sent:
+                return
+            sent.append(key)
+            self._save()
+            await ch.send((ping if pinged else '') + text, allowed_mentions=allowed if pinged else None)
+
+        # The plan (Pat 05/12/2026): our 2,000 counts as the win, but we keep
+        # hitting and push the chain to 500; management then pauses so they can
+        # reach 2,000; when they do, they stop and it's our turn to the end.
+        if us_score >= win:
+            await once('win:us', f'🏆 **We reached {us_score:,}!** That counts as our win. **Keep hitting** '
+                                 f'(offline only, leave only) and push the chain to **500**. The 500th hit lands '
+                                 f'on {enemy_name} only, never an outside target. Management will call the pause '
+                                 f'in #war-room.', pinged=True)
+        elif us_score >= warn:
+            await once('warn:us', f'⏳ We are at **{us_score:,}** of {win:,}. Almost there!')
+        if them_score >= win:
+            if not self.state.get('them_done_at'):
+                self.state['them_done_at'] = time.time()
+            was_paused = bool(self.state.pop('paused_at', None))
+            self.state.pop('paused_by', None)
+            self._save()
+            await once('free:them', f'🟢 **{enemy_name} reached {them_score:,}.** They stop hitting now. '
+                                    f'**Our turn:** chain and hit until the war ends. Still **leave only**, no '
+                                    f'mug, no hosp, and no flying except Switzerland rehab.'
+                                    + (' The pause is over.' if was_paused else ''), pinged=True)
+        elif them_score >= warn:
+            await once('warn:them', f'⏳ {enemy_name} is at **{them_score:,}** of {win:,}. When they reach it, '
+                                    f'they stop and it\'s our turn again.')
 
     async def _board(self, enemy_name, enemy, online, total, s_us, s_them, terms, now):
         ch = self._channel()
         if ch is None:
             return
         text, foot = build_board(enemy_name, enemy, online, total, s_us, s_them, terms, now)
+        paused = self.state.get('paused_at')
+        if paused:
+            text = (f'⏸️ **PAUSED: don\'t hit {enemy_name}.** We\'re letting them reach {terms["win_score"]:,} '
+                    f'(paused by {self.state.get("paused_by") or "management"} at {tct(paused)}).\n\n' + text)[:4000]
         embed = discord.Embed(title=f'⚔️ Termed war vs {enemy_name}: who can I hit?', description=text,
-                              color=discord.Color.dark_green())
+                              color=discord.Color.orange() if paused else discord.Color.dark_green())
         embed.set_footer(text=foot)
         mid = self.state.get('board_id')
         if mid:
             try:
                 msg = await ch.fetch_message(mid)
-                await msg.edit(embed=embed)
+                await msg.edit(embed=embed, view=PauseView(bool(paused)))
                 return
             except discord.NotFound:
                 pass
-        msg = await ch.send(embed=embed)
+        msg = await ch.send(embed=embed, view=PauseView(bool(paused)))
         self.state['board_id'] = msg.id
         self._save()
         try:
@@ -656,3 +703,40 @@ class _DecideView(discord.ui.View):
     @discord.ui.button(label='Not a breach', emoji='🗑', style=discord.ButtonStyle.secondary)
     async def no(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._do(interaction, False)
+
+
+class PauseView(discord.ui.View):
+    """⏸️ Pause / ▶️ Resume under the board (Pat 05/12/2026). Management says
+    STOP in #war-room AND presses this, so the board shows the pause and our
+    hits during it are flagged. Persistent: fixed custom_ids, state is read
+    from the tracker when pressed."""
+
+    def __init__(self, paused=False):
+        super().__init__(timeout=None)
+        self.remove_item(self.resume if not paused else self.pause)
+
+    async def _set(self, interaction, on):
+        logger.info(f'Term war {"pause" if on else "resume"} by {interaction.user}, click {_age(interaction)}s old')
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        if not is_management(interaction):
+            await interaction.followup.send('Only management can pause or resume.', ephemeral=True)
+            return
+        tracker = getattr(interaction.client, 'term_war_tracker', None)
+        if tracker is None or not tracker.state.get('war_id'):
+            await interaction.followup.send('No termed war running right now.', ephemeral=True)
+            return
+        tracker.set_pause(on, interaction.user.display_name)
+        ch = tracker._channel()
+        if ch is not None:
+            await ch.send(f'⏸️ **Paused by {interaction.user.display_name}:** stop hitting, we\'re letting them '
+                          f'catch up.' if on else f'▶️ **Pause lifted by {interaction.user.display_name}.**')
+        await interaction.followup.send('Done. The board updates within a minute.', ephemeral=True)
+
+    @discord.ui.button(label='Pause (let them catch up)', emoji='⏸️', style=discord.ButtonStyle.secondary,
+                       custom_id='termwar:pause')
+    async def pause(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._set(interaction, True)
+
+    @discord.ui.button(label='Resume', emoji='▶️', style=discord.ButtonStyle.success, custom_id='termwar:resume')
+    async def resume(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._set(interaction, False)
