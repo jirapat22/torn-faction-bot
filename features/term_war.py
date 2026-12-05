@@ -251,6 +251,7 @@ class TermWarTracker:
         self.their_snap = {}
         self.end_strikes = 0
         self._foot = None
+        self.redrawn = False
 
     def _save(self):
         save_json(TERM_WAR_FILE, self.state)
@@ -295,6 +296,11 @@ class TermWarTracker:
             self._save()
         if 'breaches' not in self.state:
             await self._absorb_old_posts()
+        elif not self.redrawn and self.state.get('log_id'):
+            # Once after a restart: a layout change shows up straight away,
+            # not only when the next breach arrives.
+            await self._log()
+        self.redrawn = True
         facs = ranked.get('factions') or []
         mine = next((f for f in facs if f.get('id') == TORN_FACTION_ID), {})
         enemy_f = next((f for f in facs if f.get('id') != TORN_FACTION_ID), {})
