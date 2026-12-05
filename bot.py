@@ -171,6 +171,9 @@ async def _start_healthcheck_server():
             'loops_total': len(loops),
             'torn_api_last_ok_seconds_ago': (
                 None if last_ok is None else int(time.time() - last_ok)),
+            # Gateway heartbeat round trip. Buttons must be answered within 3s
+            # of the click, so a slow gateway shows up here first (05/12/2026).
+            'discord_latency_ms': (int(bot.latency * 1000) if math.isfinite(bot.latency) else None),
         }
         return web.json_response(body, status=200 if all_running else 503)
 

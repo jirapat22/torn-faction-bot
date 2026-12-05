@@ -555,6 +555,16 @@ class TermWarTracker:
         self._save()
 
 
+def _age(interaction):
+    """Seconds since the click, as Discord stamped it. Discord drops an
+    answer after 3s ('Unknown interaction'); this says whether the click
+    reached us late or we were slow (logged on every press, 05/12/2026)."""
+    try:
+        return round(time.time() - interaction.created_at.timestamp(), 2)
+    except Exception:
+        return None
+
+
 def _plain(item):
     """A breach line as plain text for a menu label (no markdown or links)."""
     import re
@@ -573,16 +583,19 @@ class ReviewView(discord.ui.View):
     @discord.ui.button(label='Review "check this"', emoji='🔎', style=discord.ButtonStyle.secondary,
                        custom_id='termwar:review')
     async def review(self, interaction: discord.Interaction, button: discord.ui.Button):
+        logger.info(f'Term war review pressed by {interaction.user}, click {_age(interaction)}s old')
+        # Acknowledge first: the cheapest reply there is, so the 3s window
+        # is met even on a slow moment; the real answer follows.
+        await interaction.response.defer(ephemeral=True, thinking=True)
         if not is_management(interaction):
-            await interaction.response.send_message('Only management can confirm breaches.', ephemeral=True)
+            await interaction.followup.send('Only management can confirm breaches.', ephemeral=True)
             return
         tracker = getattr(interaction.client, 'term_war_tracker', None)
         items = ((tracker.state.get('breaches') or {}).get('check') or []) if tracker else []
         if not items:
-            await interaction.response.send_message('Nothing waiting in "Check this" 👍', ephemeral=True)
+            await interaction.followup.send('Nothing waiting in "Check this" 👍', ephemeral=True)
             return
-        await interaction.response.send_message('Pick one to decide:', view=_PickView(tracker, items[:25]),
-                                                ephemeral=True)
+        await interaction.followup.send('Pick one to decide:', view=_PickView(tracker, items[:25]), ephemeral=True)
 
 
 class _PickView(discord.ui.View):
@@ -596,8 +609,10 @@ class _PickView(discord.ui.View):
         self.add_item(sel)
 
     async def picked(self, interaction: discord.Interaction):
+        logger.info(f'Term war pick by {interaction.user}, click {_age(interaction)}s old')
+        await interaction.response.defer()
         item = self.items[int(interaction.data['values'][0])]
-        await interaction.response.edit_message(
+        await interaction.edit_original_response(
             content=f'**{_plain(item)}**\n{item.split(chr(10))[-1]}\nWas this a breach? (check the attack log first)',
             view=_DecideView(self.tracker, item))
 
@@ -609,13 +624,15 @@ class _DecideView(discord.ui.View):
         self.item = item
 
     async def _do(self, interaction, confirm):
+        logger.info(f'Term war decision by {interaction.user}, click {_age(interaction)}s old')
+        await interaction.response.defer()
         ok = self.tracker.resolve(self.item, confirm, interaction.user.display_name)
         if ok:
             await self.tracker._log()
             logger.info(f'Term war: {interaction.user} {"confirmed" if confirm else "dismissed"}: {_plain(self.item)}')
         msg = ('✅ Marked as a breach.' if confirm else '🗑 Taken off the list.') if ok else \
             'Someone already decided that one.'
-        await interaction.response.edit_message(content=msg, view=None)
+        await interaction.edit_original_response(content=msg, view=None)
 
     @discord.ui.button(label='Breach', emoji='✅', style=discord.ButtonStyle.danger)
     async def yes(self, interaction: discord.Interaction, button: discord.ui.Button):
