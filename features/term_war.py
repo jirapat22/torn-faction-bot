@@ -180,10 +180,13 @@ def judge_attack(a, us, them, our_snap, their_snap, terms):
     return out
 
 
-BUCKETS = (('them', '❌ Their attacks breaking the terms'),
-           ('fly', '✈️ Their flights breaking the terms'),
-           ('check', '⚠️ Check this (possible, not proven)'),
-           ('us', '🙈 Our slips'))
+# Two cards (Pat 05/12/2026): attacks and flights apart.
+ATTACK_BUCKETS = (('them', '❌ Theirs'),
+                  ('check', '⚠️ Check this (possible, not proven)'),
+                  ('us', '🙈 Ours'))
+FLIGHT_BUCKETS = (('fly', '❌ Theirs'),
+                  ('us_fly', '🙈 Ours'))
+BUCKETS = ATTACK_BUCKETS + FLIGHT_BUCKETS
 
 
 def rebucket(breaches):
@@ -195,24 +198,28 @@ def rebucket(breaches):
         for item in b.get(key) or []:
             if '✈️' in item:
                 if item.startswith('🙈'):
-                    b.setdefault('us', []).append(item.replace('🙈 ', '', 1))
+                    b.setdefault('us_fly', []).append(item.replace('🙈 ', '', 1))
                 else:
                     b.setdefault('fly', []).append(item)
             else:
                 keep.append(item)
         b[key] = keep
+    keep = []
+    for item in b.get('us') or []:
+        (b.setdefault('us_fly', []) if '✈️' in item else keep).append(item)
+    b['us'] = keep
     return b
 
 
-def build_log(breaches, limit=3900):
+def build_log(breaches, limit=3900, buckets=ATTACK_BUCKETS):
     """The one breach card (pure, tested): three sections, oldest first.
     Over the embed limit, the oldest items are left out and counted."""
-    items = {k: list(breaches.get(k) or []) for k, _ in BUCKETS}
-    hidden = {k: 0 for k, _ in BUCKETS}
+    items = {k: list(breaches.get(k) or []) for k, _ in buckets}
+    hidden = {k: 0 for k, _ in buckets}
 
     def render():
         parts = []
-        for k, head in BUCKETS:
+        for k, head in buckets:
             body = '\n\n'.join(items[k]) or 'None so far'
             more = f'_+{hidden[k]} older not shown_\n\n' if hidden[k] else ''
             parts.append(f'**{head}** ({len(items[k]) + hidden[k]})\n{more}{body}')
@@ -367,20 +374,26 @@ class TermWarTracker:
         if ch is None:
             return
         b = self.state['breaches'] = rebucket(self.state.get('breaches'))
-        color = discord.Color.red() if b.get('them') else discord.Color.gold()
-        embed = discord.Embed(title=f'🚨 Term breaches · updated {tct(time.time())}',
-                              description=build_log(b), color=color)
+        # One message, two cards; Discord caps all embeds in a message at
+        # 6,000 characters together, so each card gets its own share.
+        now = tct(time.time())
+        attacks = discord.Embed(title=f'🚨 Attacks breaking the terms · updated {now}',
+                                description=build_log(b, 3300, ATTACK_BUCKETS),
+                                color=discord.Color.red() if b.get('them') else discord.Color.gold())
         if self._foot:
-            embed.set_footer(text=self._foot)
+            attacks.set_footer(text=self._foot)
+        flights = discord.Embed(title='✈️ Flying breaking the terms',
+                                description=build_log(b, 2000, FLIGHT_BUCKETS), color=discord.Color.blue())
+        embeds = [attacks, flights]
         mid = self.state.get('log_id')
         if mid:
             try:
                 msg = await ch.fetch_message(mid)
-                await msg.edit(embed=embed)
+                await msg.edit(embeds=embeds)
                 return
             except discord.NotFound:
                 pass
-        msg = await ch.send(embed=embed)
+        msg = await ch.send(embeds=embeds)
         self.state['log_id'] = msg.id
         self._save()
         try:
@@ -444,7 +457,7 @@ class TermWarTracker:
                 key = str(m.get('id'))
                 if desc and flagged.get(key) != desc.split(' to ')[-1]:
                     flagged[key] = desc.split(' to ')[-1]
-                    found.append(('fly' if side == 'them' else 'us',
+                    found.append(('fly' if side == 'them' else 'us_fly',
                                   f'✈️ {profile_link(m.get("id"), m.get("name", "?"))} · {short_trip(desc)}'
                                         f'\n└ seen {tct(time.time())}{note}'))
                 elif not desc:

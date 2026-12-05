@@ -12932,12 +12932,14 @@ def test_term_war_tracker():
     assert flight_breach(enemy[0], T) is None
     # One breach card (Pat 05/12/2026), three sections, empty ones say so.
     from features.term_war import build_log
-    from features.term_war import rebucket
-    card = build_log({'them': ['❌ A hospitalized B'], 'check': ['C hit D'], 'fly': ['✈️ E · Torn → UK']})
-    assert card.index('Their attacks') < card.index('Their flights') < card.index('Check this') < card.index('Our slips')
+    from features.term_war import rebucket, FLIGHT_BUCKETS
+    b = {'them': ['❌ A hospitalized B'], 'check': ['C hit D'], 'fly': ['✈️ E · Torn → UK']}
+    card, fly = build_log(b), build_log(b, buckets=FLIGHT_BUCKETS)     # two cards (Pat)
+    assert card.index('Theirs') < card.index('Check this') < card.index('Ours') and '✈️' not in card
+    assert 'Torn → UK' in fly and 'C hit D' not in fly
     # Items saved before attacks and flights were split move to their sections.
     old = rebucket({'them': ['❌ A', '✈️ B'], 'check': ['🙈 ✈️ C', 'D hit E']})
-    assert old == {'them': ['❌ A'], 'check': ['D hit E'], 'fly': ['✈️ B'], 'us': ['✈️ C']}
+    assert old == {'them': ['❌ A'], 'check': ['D hit E'], 'fly': ['✈️ B'], 'us_fly': ['✈️ C'], 'us': []}
     assert '(1)' in card and 'None so far' in card
     long = build_log({'them': [f'❌ hit number {i} ' + 'x' * 80 for i in range(200)]})
     assert len(long) <= 3900 and 'older not shown' in long and 'hit number 199' in long
