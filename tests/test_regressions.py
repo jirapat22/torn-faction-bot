@@ -220,3 +220,49 @@ def test_torn_api_errors_never_log_the_key():
         assert logged and all('SECRETX1' not in m for m in logged)
     finally:
         torn_api._get_session, torn_api.logger, torn_api._wait_rate_limit, torn_api._blocked_until = old
+
+
+def test_health_page_over_real_http():
+    """Audit 07/12/2026: the health page is the bot's only web door and the
+    thing Docker's healthcheck reads. Start it for real on a free port and ask
+    it over HTTP: a bot that isn't logged in must answer 503 'degraded' with
+    every field present, on both / and /health, and never leak settings."""
+    import os, socket
+    import aiohttp
+    import bot
+
+    with socket.socket() as s:          # a free port to listen on
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+
+    async def run():
+        old_port, old_runner = os.environ.get('PORT'), bot._healthcheck_runner
+        os.environ['PORT'] = str(port)
+        bot._healthcheck_runner = None
+        try:
+            await bot._start_healthcheck_server()
+            runner = bot._healthcheck_runner
+            await bot._start_healthcheck_server()          # second call is a no-op
+            assert bot._healthcheck_runner is runner
+            out = {}
+            async with aiohttp.ClientSession() as http:
+                for path in ('/', '/health'):
+                    async with http.get(f'http://127.0.0.1:{port}{path}') as r:
+                        out[path] = (r.status, await r.json(), await r.text())
+            await runner.cleanup()
+            return out
+        finally:
+            bot._healthcheck_runner = old_runner
+            if old_port is None:
+                os.environ.pop('PORT', None)
+            else:
+                os.environ['PORT'] = old_port
+
+    out = asyncio.run(run())
+    for path, (status, body, text) in out.items():
+        assert status == 503, (path, status)
+        assert body['status'] == 'degraded' and body['discord_ready'] is False
+        assert body['loops_total'] == len(bot._background_loops()) and body['loops_running'] == 0
+        assert set(body) == {'status', 'discord_ready', 'loops_running', 'loops_total',
+                             'torn_api_last_ok_seconds_ago', 'discord_latency_ms'}
+        assert 'key' not in text.lower() and 'token' not in text.lower()
