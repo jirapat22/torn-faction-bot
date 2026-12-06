@@ -588,6 +588,13 @@ async def on_ready():
 @tasks.loop(hours=24)
 async def daily_inactivity_check():
     """Background task that runs every 24 hours to check for inactive members"""
+    # Stamp the run first, so a crash halfway through doesn't make every
+    # restart re-run it (see features/daily_catchup.py).
+    try:
+        from features.daily_catchup import save_last_run
+        save_last_run(datetime.now(timezone.utc))
+    except Exception as e:
+        logger.error(f'Could not save daily check time: {e}')
     try:
         if inactivity_tracker:
             await inactivity_tracker.check_and_alert_inactive()
@@ -686,6 +693,17 @@ async def daily_inactivity_check():
 async def before_daily_check():
     """Wait until bot is ready before starting the daily check loop"""
     await bot.wait_until_ready()
+
+    # Missed today's 00:00 TCT run (bot was down across midnight, e.g. the Mac
+    # rebooted and sat locked)? Run it once now, then carry on as normal.
+    try:
+        from features.daily_catchup import load_last_run, missed_daily
+        last = load_last_run()
+        if missed_daily(last, datetime.now(timezone.utc)):
+            logger.info(f'Daily inactivity check was missed (last ran {last}), running it now to catch up')
+            await daily_inactivity_check()
+    except Exception as e:
+        logger.error(f'Daily check catch-up failed: {e}')
 
     # Wait until next 00:00 TCT (UTC) to start the loop
     now = datetime.now(timezone.utc)

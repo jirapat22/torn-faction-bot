@@ -158,3 +158,17 @@ def test_travel_destination_from_status_line():
     assert travel_destination('Returning to Torn from Japan') == 'Torn (from Japan)'
     assert travel_destination('Okay') is None
     assert travel_destination('') is None
+
+
+# ── Daily check catch-up (note 05/12/2026: the Mac was down across 00:00 TCT
+# on 01/12, the check never ran and nothing caught it up) ──
+def test_daily_catchup_runs_after_a_missed_midnight():
+    from datetime import datetime, timezone
+    from features.daily_catchup import missed_daily
+    utc = timezone.utc
+    now = datetime(2026, 12, 1, 5, 16, tzinfo=utc)          # bot back at 05:16 TCT
+    assert missed_daily(datetime(2026, 11, 30, 0, 0, 5, tzinfo=utc), now) is True
+    # Already ran at today's midnight: no second run on a restart
+    assert missed_daily(datetime(2026, 12, 1, 0, 0, 3, tzinfo=utc), now) is False
+    # No record yet (first deploy): don't post a surprise report
+    assert missed_daily(None, now) is False
