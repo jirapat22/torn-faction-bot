@@ -6,6 +6,7 @@ Handles all API calls to Torn.com
 import aiohttp
 import asyncio
 import html
+import re
 from datetime import datetime, timezone
 import time
 from collections import deque
@@ -109,6 +110,20 @@ def _describe(endpoint, params):
     return f'{endpoint} {shown}' if shown else endpoint
 
 
+# Matches "key=<value>" in a URL so it can be blanked out before logging.
+_KEY_IN_URL = re.compile(r'(key=)[^&\s\'")]+')
+
+
+def _redact(err):
+    """
+    The error, as text that is safe to log. aiohttp errors such as
+    ContentTypeError (Torn or FFScouter answering 200 with an HTML page)
+    carry the full request URL, and our API keys ride in that URL as
+    ?key=..., so a plain {e!r} would write the key into bot.log.
+    """
+    return _KEY_IN_URL.sub(r'\1***', repr(err))
+
+
 def _unescape(value):
     """
     Torn HTML-escapes text in its JSON: a faction called "The Devil's Rejects"
@@ -185,8 +200,9 @@ async def _make_api_request(endpoint, params=None, use_personal_key=False, cache
     Returns:
         Dict with API response or None if error
     """
-    if params is None:
-        params = {}
+    # A copy, so adding the key below never changes the caller's own dict
+    # (a reused dict would otherwise carry the key into the next cache key).
+    params = dict(params or {})
 
     # Create cache key before adding API key (avoid key in logs/cache strings)
     key_type = 'personal' if use_personal_key else 'faction'
@@ -263,13 +279,13 @@ async def _make_api_request(endpoint, params=None, use_personal_key=False, cache
             return data
 
     except aiohttp.ClientError as e:
-        logger.error(f'Network error accessing Torn API on {what}: {e!r}')
+        logger.error(f'Network error accessing Torn API on {what}: {_redact(e)}')
         _note_failure()
         return None
     except Exception as e:
         # repr, not str: a timeout's str() is empty, which is why five of
         # these were logged as "Unexpected error with Torn API: " and nothing.
-        logger.error(f'Unexpected error with Torn API on {what}: {e!r}')
+        logger.error(f'Unexpected error with Torn API on {what}: {_redact(e)}')
         _note_failure()
         return None
 
@@ -759,5 +775,5 @@ async def fetch_ffscouter_stats(torn_ids: list) -> dict:
             return result
 
     except Exception as e:
-        logger.error(f'FFScouter request failed: {e!r}')
+        logger.error(f'FFScouter request failed: {_redact(e)}')
         return {}

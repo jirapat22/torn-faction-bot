@@ -172,3 +172,51 @@ def test_daily_catchup_runs_after_a_missed_midnight():
     assert missed_daily(datetime(2026, 12, 1, 0, 0, 3, tzinfo=utc), now) is False
     # No record yet (first deploy): don't post a surprise report
     assert missed_daily(None, now) is False
+
+
+def test_torn_api_errors_never_log_the_key():
+    """Audit 07/12/2026: aiohttp errors (e.g. ContentTypeError when Torn
+    answers 200 with an HTML page) carry the full URL, key included. The log
+    line must blank the key out, and the caller's params dict must not be
+    changed by the request."""
+    import asyncio
+    import aiohttp
+    from multidict import CIMultiDict, CIMultiDictProxy
+    from yarl import URL
+    from utils import torn_api
+
+    url = URL('https://api.torn.com/v2/faction?selections=basic&key=SECRETX1&x=1')
+    info = aiohttp.RequestInfo(url, 'GET', CIMultiDictProxy(CIMultiDict()), url)
+    err = aiohttp.ContentTypeError(info, (), status=200, message='bad')
+    text = torn_api._redact(err)
+    assert 'SECRETX1' not in text
+    assert 'key=***' in text and 'x=1' in text
+
+    # The request path: a session that raises that error, and a log catcher.
+    class BoomSession:
+        def get(self, *a, **k):
+            raise err
+
+    logged = []
+
+    class Catch:
+        def error(self, msg, *a, **k): logged.append(msg)
+        def __getattr__(self, name): return lambda *a, **k: None
+
+    old = (torn_api._get_session, torn_api.logger, torn_api._wait_rate_limit, torn_api._blocked_until)
+
+    async def fake_session():
+        return BoomSession()
+
+    async def no_wait():
+        return None
+
+    torn_api._get_session, torn_api.logger, torn_api._wait_rate_limit = fake_session, Catch(), no_wait
+    torn_api._blocked_until = 0
+    try:
+        params = {'selections': 'basic'}
+        assert asyncio.run(torn_api._make_api_request('faction', params, cache_seconds=0)) is None
+        assert params == {'selections': 'basic'}   # caller's dict untouched
+        assert logged and all('SECRETX1' not in m for m in logged)
+    finally:
+        torn_api._get_session, torn_api.logger, torn_api._wait_rate_limit, torn_api._blocked_until = old
