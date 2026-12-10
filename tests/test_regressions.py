@@ -266,3 +266,79 @@ def test_health_page_over_real_http():
         assert set(body) == {'status', 'discord_ready', 'loops_running', 'loops_total',
                              'torn_api_last_ok_seconds_ago', 'discord_latency_ms'}
         assert 'key' not in text.lower() and 'token' not in text.lower()
+
+
+def test_network_breaker_trips_after_timeouts_and_resets(monkeypatch):
+    """Approved idea 4 (10/12/2026): on 07/12 the internet dropped for 8 minutes and
+    every loop waited the full 10 s timeout on every Torn call (~60 TimeoutErrors).
+    After 3 timeouts in a row Torn calls fail fast for 30 s (then 60, max 120 s),
+    and one good answer closes the breaker."""
+    from utils import torn_api
+
+    calls = {'n': 0, 'mode': 'timeout'}
+
+    class Resp:
+        status = 200
+        async def json(self): return {'ok': 1}
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+    class Session:
+        def get(self, *a, **k):
+            calls['n'] += 1
+            if calls['mode'] == 'timeout':
+                raise asyncio.TimeoutError()
+            return Resp()
+
+    async def fake_session():
+        return Session()
+
+    async def no_wait():
+        return None
+
+    class Quiet:
+        def __getattr__(self, name): return lambda *a, **k: None
+
+    now = {'t': 1_000_000.0}
+    monkeypatch.setattr(torn_api.time, 'time', lambda: now['t'])
+    monkeypatch.setattr(torn_api, '_get_session', fake_session)
+    monkeypatch.setattr(torn_api, '_wait_rate_limit', no_wait)
+    monkeypatch.setattr(torn_api, 'logger', Quiet())
+    for name, value in [('_blocked_until', 0.0), ('_net_paused_until', 0.0), ('_net_fails_in_a_row', 0),
+                        ('_net_pause_seconds', 0), ('last_success_at', None), ('last_failure_at', None)]:
+        monkeypatch.setattr(torn_api, name, value)
+
+    ask = lambda: asyncio.run(torn_api._make_api_request('faction', {'selections': 'chain'}, cache_seconds=0))
+    for _ in range(3):
+        assert ask() is None
+    assert calls['n'] == 3
+    assert torn_api._net_pause_seconds == 30
+
+    # Paused: fails fast, no call reaches Torn, and commands can still tell "Torn down"
+    assert ask() is None and calls['n'] == 3
+    assert torn_api.torn_unreachable_since(now['t'] - 1)
+
+    # Pause over, still down: 3 more timeouts trip it again for twice as long
+    now['t'] += 31
+    for _ in range(3):
+        ask()
+    assert torn_api._net_pause_seconds == 60
+
+    # Back up: a good answer closes it and resets the doubling
+    now['t'] += 61
+    calls['mode'] = 'ok'
+    assert ask() == {'ok': 1}
+    assert torn_api._net_pause_seconds == 0 and torn_api._net_fails_in_a_row == 0
+
+
+def test_network_breaker_needs_failures_in_a_row(monkeypatch):
+    """Two timeouts, then a good answer, then two more: never trips."""
+    from utils import torn_api
+    monkeypatch.setattr(torn_api, '_net_fails_in_a_row', 0)
+    monkeypatch.setattr(torn_api, '_net_pause_seconds', 0)
+    monkeypatch.setattr(torn_api, '_net_paused_until', 0.0)
+    monkeypatch.setattr(torn_api, 'logger', type('Q', (), {'__getattr__': lambda s, n: (lambda *a, **k: None)})())
+    torn_api._note_network_failure(); torn_api._note_network_failure()
+    torn_api._note_success()
+    torn_api._note_network_failure(); torn_api._note_network_failure()
+    assert torn_api._net_paused_until == 0.0

@@ -57,6 +57,20 @@ BACKOFF_MAX_SECONDS = 600
 _blocked_until = 0.0
 _backoff_seconds = 0
 
+# Network circuit breaker (10/12/2026, Pat's approved idea 4). When the Mac's
+# internet or Torn itself stops answering, every call waits the full 10 s
+# timeout: on 07/12 22:14-22:22 that was ~60 TimeoutErrors in 8 minutes from
+# every loop at once. After NET_TRIP_AFTER timeouts/network errors in a row,
+# Torn calls fail fast as None for a short pause that doubles each time it
+# trips again (30 s, 60 s, 120 s at most). Any good answer closes it again.
+# Kept short on purpose: unlike a refusal, nothing bad happens if we try.
+NET_TRIP_AFTER = 3
+NET_PAUSE_FIRST_SECONDS = 30
+NET_PAUSE_MAX_SECONDS = 120
+_net_fails_in_a_row = 0
+_net_pause_seconds = 0
+_net_paused_until = 0.0
+
 # When Torn last answered with usable data. The health page shows its age, so
 # an hour of failed calls is visible from outside instead of reading "healthy".
 last_success_at = None
@@ -87,6 +101,23 @@ def _note_failure():
     last_failure_at = time.time()
 
 
+def _note_network_failure():
+    """A timeout or network error (Torn didn't answer at all). Trips the
+    network breaker after NET_TRIP_AFTER in a row."""
+    global _net_fails_in_a_row, _net_pause_seconds, _net_paused_until
+    _note_failure()
+    if time.time() < _net_paused_until:      # a call that was in flight when it tripped
+        return
+    _net_fails_in_a_row += 1
+    if _net_fails_in_a_row >= NET_TRIP_AFTER:
+        _net_pause_seconds = min(NET_PAUSE_MAX_SECONDS,
+                                 _net_pause_seconds * 2 if _net_pause_seconds else NET_PAUSE_FIRST_SECONDS)
+        _net_paused_until = time.time() + _net_pause_seconds
+        _net_fails_in_a_row = 0
+        logger.warning(f'Torn API not answering ({NET_TRIP_AFTER} timeouts/network errors in a row); '
+                       f'skipping Torn calls for {_net_pause_seconds}s')
+
+
 def torn_unreachable_since(t0):
     """True when a Torn call failed at or after t0 and nothing has succeeded
     since. Commands use it after a None: their helpers return None for both
@@ -99,8 +130,10 @@ def torn_unreachable_since(t0):
 
 def _note_success():
     """A good answer ends any pause and resets the backoff."""
-    global _backoff_seconds, last_success_at
+    global _backoff_seconds, last_success_at, _net_fails_in_a_row, _net_pause_seconds
     _backoff_seconds = 0
+    _net_fails_in_a_row = 0
+    _net_pause_seconds = 0
     last_success_at = time.time()
 
 
@@ -240,7 +273,7 @@ async def _make_api_request(endpoint, params=None, use_personal_key=False, cache
 
     # Inside a backoff pause: fail fast, quietly (one line was logged when the
     # pause started; logging every skipped call is the spam this replaces).
-    if time.time() < _blocked_until:
+    if time.time() < _blocked_until or time.time() < _net_paused_until:
         logger.debug(f'Torn API paused, skipping {what}')
         _note_failure()
         return None
@@ -280,7 +313,12 @@ async def _make_api_request(endpoint, params=None, use_personal_key=False, cache
 
     except aiohttp.ClientError as e:
         logger.error(f'Network error accessing Torn API on {what}: {_redact(e)}')
-        _note_failure()
+        _note_network_failure()
+        return None
+    except asyncio.TimeoutError as e:
+        # The 10 s session timeout (aiohttp raises asyncio.TimeoutError, not a ClientError)
+        logger.error(f'Torn API timed out on {what}: {_redact(e)}')
+        _note_network_failure()
         return None
     except Exception as e:
         # repr, not str: a timeout's str() is empty, which is why five of
