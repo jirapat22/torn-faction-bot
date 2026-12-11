@@ -37,6 +37,19 @@ from config import (
 )
 
 
+def oc_days(days):
+    """Whole days for the OC cards, rounded DOWN like the strike rule.
+
+    The rule counts whole days (`days_since >= OC_CRITICAL_DAYS`), but the
+    cards used round(): 3.85 days showed "4 days without OC" on a warning
+    card that says "at 4 days it becomes a strike", with no strike (seen
+    09/12 and 11/12/2026). Python also rounds 2.5 to 2, so the same member
+    read "2 days" two mornings running. Floor keeps the card and the rule
+    telling the same story: 1, 2, 3 days, then the strike at 4.
+    """
+    return plural(int(days), 'day')
+
+
 import logging
 
 logger = logging.getLogger(__name__)
@@ -401,7 +414,9 @@ class InactivityTracker:
                 'torn_name': member.get('name', f'ID:{tid}'),
                 'torn_id': tid,
                 'torn_level': member.get('level', '?'),
-                'days': round(days_since, 1),
+                # Floored, not rounded: 3.96 rounded to 4.0 would print as
+                # "4 days" while the rule (days_since >= 4) is still a warning.
+                'days': int(days_since * 10) / 10,
                 'last_oc_ts': last_oc_ts,
                 'never_joined': never_joined,
             }
@@ -1201,9 +1216,9 @@ class InactivityTracker:
 
         if oc_waiting:
             lines = [f'**{d["torn_name"]}** [Lvl {d["torn_level"]}] · '
-                     + (f'never joined one, eligible {plural(round(d["days"]), "day")}'
+                     + (f'never joined one, eligible {oc_days(d["days"])}'
                         if d.get('never_joined')
-                        else f'{plural(round(d["days"]), "day")} since their last OC')
+                        else f'{oc_days(d["days"])} since their last OC')
                      for d in oc_waiting]
             body = (f'Every OC slot is taken, so **{plural(len(oc_waiting), "member")}** '
                     f'{verb(len(oc_waiting), "has", "have")} nothing to join. Please create more crimes.\n'
@@ -1225,9 +1240,9 @@ class InactivityTracker:
                     last_str = 'Never'
                 if data.get('never_joined'):
                     detail = (f'  never joined an OC · eligible for '
-                              f'{plural(round(data["days"]), "day")}')
+                              f'{oc_days(data["days"])}')
                 else:
-                    detail = (f'  {plural(round(data["days"]), "day")} without OC · '
+                    detail = (f'  {oc_days(data["days"])} without OC · '
                               f'Last OC: {last_str}')
                 lines.append(
                     f'**{data["torn_name"]}** [Lvl {data["torn_level"]}] '
@@ -1264,7 +1279,7 @@ class InactivityTracker:
                 # candidate or a live strike, and re-posting them would bury
                 # the ones that need a decision.
                 for data in oc_to_raise:
-                    reason = (f"{data['days']:.0f} days without joining an OC "
+                    reason = (f"{oc_days(data['days'])} without joining an OC "
                               f"(strike territory at {OC_CRITICAL_DAYS} days). "
                               f"They were nudged at {plural(OC_WARNING_DAYS, 'day')}.")
                     if data.get('never_joined'):
@@ -1302,9 +1317,9 @@ class InactivityTracker:
                     last_str = 'Never'
                 if data.get('never_joined'):
                     detail = (f'  never joined an OC · eligible for '
-                              f'{plural(round(data["days"]), "day")}')
+                              f'{oc_days(data["days"])}')
                 else:
-                    detail = (f'  {plural(round(data["days"]), "day")} without OC · '
+                    detail = (f'  {oc_days(data["days"])} without OC · '
                               f'Last OC: {last_str}')
                 lines.append(
                     f'**{data["torn_name"]}** [Lvl {data["torn_level"]}] '

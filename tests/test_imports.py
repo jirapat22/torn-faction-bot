@@ -12257,9 +12257,28 @@ def test_oc_day_counts_say_1_day():
     import features.inactivity as ina
     src = inspect.getsource(ina)
     assert 'days"]:.0f} days' not in src and "days\"]:.0f} days since" not in src
-    assert '{plural(round(data["days"]), "day")} without OC' in src
-    from utils.helpers import plural
-    assert plural(round(1.2), 'day') == '1 day' and plural(round(3.0), 'day') == '3 days'
+    assert '{oc_days(data["days"])} without OC' in src
+    assert ina.oc_days(1.2) == '1 day' and ina.oc_days(3.0) == '3 days'
+
+
+def test_oc_day_counts_match_the_strike_rule():
+    """Weekly review 12/12/2026: GehrmanSparrow, 3.85 days since his last
+    OC, got a WARNING card reading "4 days without OC" right under "at 4
+    days it becomes a strike" (round()), and Trizzy973 read "2 days" two
+    mornings running (round(2.5) is 2). Cards now floor like the rule."""
+    import inspect
+    import features.inactivity as ina
+    assert ina.oc_days(3.85) == '3 days'      # warning card, not "4 days"
+    assert ina.oc_days(3.5) == '3 days'
+    assert ina.oc_days(2.5) == '2 days' and ina.oc_days(1.5) == '1 day'
+    assert ina.oc_days(4.0) == '4 days' and ina.oc_days(4.6) == '4 days'
+    src = inspect.getsource(ina)
+    assert 'plural(round(data["days"])' not in src
+    assert 'plural(round(d["days"])' not in src
+    assert "data['days']:.0f} days without joining" not in src
+    # The stored value is floored too: 3.97 must never become 4.0.
+    assert "'days': int(days_since * 10) / 10," in src
+    assert ina.oc_days(int(3.97 * 10) / 10) == '3 days'
 
 
 def test_territory_chat_and_channel():
@@ -13219,4 +13238,5 @@ if __name__ == '__main__':
     test_stakeout_report_inactive_and_last_seen()
     test_newsletter_replies_not_posted()
     test_war_mode_card_points_to_agreed_terms()
+    test_oc_day_counts_match_the_strike_rule()
     print('All smoke tests passed.')
