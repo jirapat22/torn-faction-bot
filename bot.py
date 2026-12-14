@@ -215,6 +215,21 @@ async def on_ready():
         # Ensure data directories exist
         ensure_data_directories()
 
+        # Missed @mentions (Pat 14/12/2026): read the last heartbeat BEFORE the heartbeat loop writes a new one,
+        # then say sorry in #ask-apexpunk to anyone who @'d the bot while it was down (features/missed_mentions.py).
+        from features import missed_mentions
+        _last_alive = missed_mentions.last_beat()
+        missed_mentions.beat()
+
+        async def _say_sorry():
+            try:
+                n = await missed_mentions.catch_up(bot, bot.get_guild(GUILD_ID), _last_alive)
+                if n:
+                    logger.info(f'Missed mentions: said sorry to {n} message(s) from while the bot was down')
+            except Exception as e:
+                logger.error(f'Missed mentions catch-up failed: {e!r}')
+        asyncio.create_task(_say_sorry())
+
         # Register persistent views so their buttons survive restarts
         # (the newsletter nudge's "Create Event" button)
         from features.event_ui import CreateEventPromptView
@@ -508,6 +523,8 @@ async def on_ready():
             incoming_attacks_check.start()
         if not member_launch_check.is_running():
             member_launch_check.start()
+        if not alive_beat.is_running():
+            alive_beat.start()
         if not territory_check.is_running():
             territory_check.start()
         if not term_war_check.is_running():
@@ -1106,6 +1123,18 @@ async def before_territory_check():
     await bot.wait_until_ready()
 
 
+@tasks.loop(minutes=1)
+async def alive_beat():
+    """Heartbeat for missed_mentions: the time the bot was last up, so a restart can tell real downtime."""
+    from features.missed_mentions import beat
+    beat()
+
+
+@alive_beat.before_loop
+async def before_alive_beat():
+    await bot.wait_until_ready()
+
+
 @member_launch_check.before_loop
 async def before_member_launch_check():
     await bot.wait_until_ready()
@@ -1132,6 +1161,7 @@ def _background_loops():
         'rules_sync_check': rules_sync_check,
         'incoming_attacks_check': incoming_attacks_check,
         'member_launch_check': member_launch_check,
+        'alive_beat': alive_beat,
         'territory_check': territory_check,
         'term_war_check': term_war_check,
     }
