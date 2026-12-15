@@ -12989,6 +12989,27 @@ def test_term_war_tracker():
     assert len(long) <= 3900 and 'older not shown' in long and 'hit number 199' in long
 
 
+def test_on_ready_reads_guild_id_from_module():
+    """A local `from config import GUILD_ID` inside on_ready made GUILD_ID a local of the
+    whole function, so the missed-mentions task (started before that line) died with
+    NameError on 14/12/2026. on_ready must use the module-level import."""
+    import os, types
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bot.py')
+    code = compile(open(path, encoding='utf-8').read(), 'bot.py', 'exec')
+
+    def find(c, name):
+        for k in c.co_consts:
+            if isinstance(k, types.CodeType):
+                if k.co_name == name:
+                    return k
+                hit = find(k, name)
+                if hit:
+                    return hit
+    on_ready = find(code, 'on_ready')
+    assert on_ready is not None
+    assert 'GUILD_ID' not in on_ready.co_varnames + on_ready.co_cellvars
+
+
 if __name__ == '__main__':
     test_term_war_tracker()
     test_war_mode_live()
@@ -13239,4 +13260,5 @@ if __name__ == '__main__':
     test_newsletter_replies_not_posted()
     test_war_mode_card_points_to_agreed_terms()
     test_oc_day_counts_match_the_strike_rule()
+    test_on_ready_reads_guild_id_from_module()
     print('All smoke tests passed.')

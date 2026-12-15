@@ -462,8 +462,10 @@ async def on_ready():
             chain_event_manager=chain_event_manager
         )
 
-        # Sync slash commands with Discord (guild-specific for instant updates)
-        from config import GUILD_ID
+        # Sync slash commands with Discord (guild-specific for instant updates).
+        # GUILD_ID comes from the top-of-file import: a local `from config import GUILD_ID`
+        # here made it a local of all of on_ready, so the missed-mentions task (started
+        # earlier) crashed with NameError reading it before this line ran (14/12/2026).
         try:
             guild = discord.Object(id=GUILD_ID)
 
