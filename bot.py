@@ -315,6 +315,7 @@ async def on_ready():
 
         # Initialize role sync manager
         role_sync_manager = RoleSyncManager(bot)
+        role_sync_manager.verification_system = verification_system   # follows Torn renames (17/12/2026)
         await role_sync_manager.load_config()
         await setup_rolesync_commands(bot, role_sync_manager)
 

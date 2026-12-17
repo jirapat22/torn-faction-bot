@@ -72,7 +72,7 @@ The established fix is a strike counter, require N consecutive confirmations bef
 
 `daily_inactivity_check` is the only 24h loop; it fires at **00:00 TCT (UTC)**. Everything else re-runs within 1–15 minutes, so a transient failure costs them one tick but costs the daily check a whole day, which is why it alone retries internally (`DAILY_FETCH_RETRY_DELAYS`).
 
-`role_sync_check` (1h) does double duty: it fetches the roster once and feeds **both** role sync and the activity-profile snapshot, so adding the profile feature cost zero extra API calls.
+`role_sync_check` (1h) does triple duty: it also follows Torn renames (`refreshed_nick`/`sync_member_name`, 17/12/2026: Pie_man [3340684] was still "3340684 [3340684]"), only for nicknames still ending in the bot's "[id]" so self-chosen nicknames stay, and updates `torn_name` in verified_users through the verification system's in-memory copy. Originally it did double duty: it fetches the roster once and feeds **both** role sync and the activity-profile snapshot, so adding the profile feature cost zero extra API calls.
 
 ### The None-vs-empty contract
 

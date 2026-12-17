@@ -8,6 +8,8 @@ Features:
 - Silent operation - no messages posted
 """
 
+import re
+
 import discord
 from discord.ext import tasks
 from utils.helpers import load_json, save_json, plural
@@ -17,6 +19,32 @@ from config import GUILD_ID
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def refreshed_nick(nick, torn_id, name):
+    """
+    The nickname to switch to after a Torn name change, or None to leave it.
+
+    Nicknames are set once, at /register, as "Name [id]" (or "[TAG] Name [id]").
+    Torn lets players rename, and nothing ever refreshed the Discord side:
+    Pie_man [3340684] was still "3340684 [3340684]" on 17/12/2026. Only a
+    nickname that still ends in the bot's "[id]" is touched, so anyone who chose
+    their own nickname keeps it.
+    """
+    if not nick or not name:
+        return None
+    suffix = f"[{torn_id}]"
+    if not nick.endswith(suffix):
+        return None
+    head = nick[:-len(suffix)].rstrip()
+    tag = ''
+    m = re.match(r'^(\[[^\]]+\]\s+)(.*)$', head)
+    if m:
+        tag, head = m.group(1), m.group(2)
+    if head == name:
+        return None
+    new = f"{tag}{name} {suffix}"[:32]          # Discord's nickname limit
+    return None if new == nick else new
 
 
 def privilege_level(role_permissions, role_id, management_role_ids=None):
@@ -164,6 +192,30 @@ class RoleSyncManager:
             logger.error(f'Error syncing role for {discord_member.name}: {e}')
             return False
 
+    async def sync_member_name(self, discord_member, torn_id, name) -> bool:
+        """Follow a Torn rename: refresh the bot-made nickname and the stored name."""
+        vs = getattr(self, 'verification_system', None)
+        if vs is not None and not vs.config.get('change_name', True):
+            return False
+        new = refreshed_nick(discord_member.nick, torn_id, name)
+        if new:
+            try:
+                await discord_member.edit(nick=new, reason='Torn name changed')
+                logger.info(f'Role sync: renamed {discord_member.nick!r} -> {new!r} (Torn name change)')
+            except discord.Forbidden:
+                new = None                      # owner or a higher role: can't be renamed by the bot
+            except discord.HTTPException as e:
+                logger.warning(f'Role sync: could not rename {discord_member} to {new!r}: {e}')
+                new = None
+        # Keep /whois and the records on the new name too. Written through the
+        # verification system's own in-memory copy, so its next save can't undo it.
+        rec = (vs.verified_users.get(str(discord_member.id)) if vs is not None else None)
+        if rec is not None and name and rec.get('torn_name') != name \
+                and str(rec.get('torn_id')) == str(torn_id):
+            rec['torn_name'] = name
+            await vs.save_verified_users()
+        return bool(new)
+
     async def sync_all_members(self, faction_members: dict = None):
         """
         Sync roles for all faction members
@@ -229,6 +281,7 @@ class RoleSyncManager:
             position = member_data.get('position', '')
             if await self.sync_member_role(guild, discord_member, position):
                 synced_count += 1
+            await self.sync_member_name(discord_member, torn_id, member_data.get('name'))
 
         if synced_count > 0:
             logger.info(f'Role sync: Updated roles for {synced_count} members')

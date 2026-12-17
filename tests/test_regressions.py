@@ -342,3 +342,44 @@ def test_network_breaker_needs_failures_in_a_row(monkeypatch):
     torn_api._note_success()
     torn_api._note_network_failure(); torn_api._note_network_failure()
     assert torn_api._net_paused_until == 0.0
+
+
+def test_role_sync_follows_torn_rename():
+    """Pie_man [3340684] renamed in Torn and stayed "3340684 [3340684]" on
+    Discord (17/12/2026): role sync now refreshes bot-made nicknames only."""
+    import asyncio
+    from features.roles import RoleSyncManager, refreshed_nick
+
+    assert refreshed_nick('3340684 [3340684]', '3340684', 'Pie_man') == 'Pie_man [3340684]'
+    assert refreshed_nick('[AP] Old [5]', '5', 'New') == '[AP] New [5]'        # faction tag kept
+    assert refreshed_nick('Pie_man [3340684]', '3340684', 'Pie_man') is None   # already right
+    assert refreshed_nick('Pie the Great', '3340684', 'Pie_man') is None       # own nickname: leave it
+    assert refreshed_nick(None, '3340684', 'Pie_man') is None
+    assert len(refreshed_nick('x [1]', '1', 'A' * 40)) == 32
+
+    class Member:
+        id = 111
+        nick = '3340684 [3340684]'
+        async def edit(self, nick=None, reason=None):
+            self.nick = nick
+
+    class VS:
+        config = {'change_name': True}
+        verified_users = {'111': {'torn_id': 3340684, 'torn_name': '3340684'}}
+        saved = 0
+        async def save_verified_users(self):
+            VS.saved += 1
+
+    rs = RoleSyncManager.__new__(RoleSyncManager)
+    rs.verification_system = VS()
+    m = Member()
+    assert asyncio.run(rs.sync_member_name(m, '3340684', 'Pie_man'))
+    assert m.nick == 'Pie_man [3340684]'
+    assert VS.verified_users['111']['torn_name'] == 'Pie_man' and VS.saved == 1
+    assert not asyncio.run(rs.sync_member_name(m, '3340684', 'Pie_man'))     # nothing left to do
+    assert VS.saved == 1
+
+    VS.config = {'change_name': False}                                        # renaming switched off
+    m.nick = 'Old [3340684]'
+    assert not asyncio.run(rs.sync_member_name(m, '3340684', 'Pie_man'))
+    assert m.nick == 'Old [3340684]'
