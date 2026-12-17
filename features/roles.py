@@ -197,11 +197,12 @@ class RoleSyncManager:
         vs = getattr(self, 'verification_system', None)
         if vs is not None and not vs.config.get('change_name', True):
             return False
-        new = refreshed_nick(discord_member.nick, torn_id, name)
+        old = discord_member.nick                   # read before edit(): discord.py updates it in place
+        new = refreshed_nick(old, torn_id, name)
         if new:
             try:
                 await discord_member.edit(nick=new, reason='Torn name changed')
-                logger.info(f'Role sync: renamed {discord_member.nick!r} -> {new!r} (Torn name change)')
+                logger.info(f'Role sync: renamed {old!r} -> {new!r} (Torn name change)')
             except discord.Forbidden:
                 new = None                      # owner or a higher role: can't be renamed by the bot
             except discord.HTTPException as e:
