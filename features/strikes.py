@@ -299,6 +299,27 @@ class StrikeManager:
         s['notified_at'] = time.time()
         return s
 
+    def follow_renames(self, names):
+        """
+        Put members' current Torn names on their strike records and candidates.
+        names: {torn_id: current name} from a SUCCESSFUL roster read.
+        Returns how many records changed (the caller saves when > 0).
+
+        Records keep the name from the day they were written, so a renamed
+        member stayed on the old one in the digest and /strikes: Pie_man
+        [3340684] showed as "3340684" in the 12/12/2026 digest. The torn_id is
+        the real key; the name is only for display, so updating it is safe.
+        A blank name never overwrites a real one.
+        """
+        changed = 0
+        recs = list(self.strikes) + [c for c in self.pending.values() if isinstance(c, dict)]
+        for rec in recs:
+            name = (names.get(str(rec.get('torn_id'))) or '').strip()
+            if name and rec.get('torn_name') != name:
+                rec['torn_name'] = name
+                changed += 1
+        return changed
+
     def counts(self):
         out = {}
         for s in self.active():

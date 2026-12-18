@@ -13010,6 +13010,28 @@ def test_on_ready_reads_guild_id_from_module():
     assert 'GUILD_ID' not in on_ready.co_varnames + on_ready.co_cellvars
 
 
+
+def test_strikes_follow_torn_renames():
+    """
+    Strike records kept the name from the day they were written, so the
+    12/12/2026 weekly digest showed Pie_man [3340684] as "3340684".
+    follow_renames puts the current Torn name on strikes and candidates,
+    and never blanks a name.
+    """
+    from features.strikes import StrikeManager
+    sm = StrikeManager(bot=None)
+    sm.add('3340684', '3340684', 'oc', 'no OC')
+    sm.add('111', 'Keeper', 'oc', 'no OC')
+    sm.pending['oc:3340684:'] = {'torn_id': '3340684', 'torn_name': '3340684'}
+    n = sm.follow_renames({'3340684': 'Pie_man', '111': ''})
+    assert n == 2, n
+    assert sm.strikes[0]['torn_name'] == 'Pie_man'
+    assert sm.strikes[1]['torn_name'] == 'Keeper', 'a blank name must not overwrite'
+    assert sm.pending['oc:3340684:']['torn_name'] == 'Pie_man'
+    assert sm.counts()['3340684'][0] == 'Pie_man'
+    # nothing new: no change, no save
+    assert sm.follow_renames({'3340684': 'Pie_man'}) == 0
+
 if __name__ == '__main__':
     test_term_war_tracker()
     test_war_mode_live()
@@ -13261,4 +13283,5 @@ if __name__ == '__main__':
     test_war_mode_card_points_to_agreed_terms()
     test_oc_day_counts_match_the_strike_rule()
     test_on_ready_reads_guild_id_from_module()
+    test_strikes_follow_torn_renames()
     print('All smoke tests passed.')

@@ -840,6 +840,19 @@ async def role_sync_check():
         if role_sync_manager:
             await role_sync_manager.sync_all_members(faction_members=faction_members)
 
+        # Strike records keep the name from the day they were written; follow
+        # Torn renames on the same roster read (the 12/12/2026 digest still
+        # said "3340684" for Pie_man). Only on a good read: None = Torn down.
+        if strike_manager and faction_members:
+            try:
+                names = {str(tid): (m or {}).get('name') for tid, m in faction_members.items()}
+                n = strike_manager.follow_renames(names)
+                if n:
+                    await strike_manager.save()
+                    logger.info(f'Strikes: updated {n} record name(s) after a Torn rename')
+            except Exception as e:
+                logger.error(f'Strike rename follow failed: {e}')
+
         # Discord's own Events tab, so "what is coming up" has an answer that
         # does not scroll away. Hourly rather than daily: an event scheduled
         # now should show up within the hour, not at the next midnight.

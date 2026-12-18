@@ -7,7 +7,7 @@ A Discord bot for a Torn.com faction (Ascended Punks), running on Pat's home Mac
 ## Commands
 
 ```bash
-<py> -m pytest -q tests/          # full suite (257 tests), the one to trust
+<py> -m pytest -q tests/          # full suite (269 tests), the one to trust
 <py> -m pytest -q tests/test_imports.py::test_flytrack_logic   # single test
 <py> tests/test_imports.py        # runs test_imports.py ONLY, see note below
 <py> bot.py                       # run locally (needs .env)
@@ -72,7 +72,7 @@ The established fix is a strike counter, require N consecutive confirmations bef
 
 `daily_inactivity_check` is the only 24h loop; it fires at **00:00 TCT (UTC)**. Everything else re-runs within 1–15 minutes, so a transient failure costs them one tick but costs the daily check a whole day, which is why it alone retries internally (`DAILY_FETCH_RETRY_DELAYS`).
 
-`role_sync_check` (1h) does triple duty: it also follows Torn renames (`refreshed_nick`/`sync_member_name`, 17/12/2026: Pie_man [3340684] was still "3340684 [3340684]"), only for nicknames still ending in the bot's "[id]" so self-chosen nicknames stay, and updates `torn_name` in verified_users through the verification system's in-memory copy. Originally it did double duty: it fetches the roster once and feeds **both** role sync and the activity-profile snapshot, so adding the profile feature cost zero extra API calls.
+`role_sync_check` (1h) does triple duty: it also follows Torn renames (`refreshed_nick`/`sync_member_name`, 17/12/2026: Pie_man [3340684] was still "3340684 [3340684]"), only for nicknames still ending in the bot's "[id]" so self-chosen nicknames stay, and updates `torn_name` in verified_users through the verification system's in-memory copy. The same read also renames strike records and candidates (`StrikeManager.follow_renames`, 19/12/2026: the weekly digest still said "3340684" for Pie_man). Originally it did double duty: it fetches the roster once and feeds **both** role sync and the activity-profile snapshot, so adding the profile feature cost zero extra API calls.
 
 ### The None-vs-empty contract
 
