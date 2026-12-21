@@ -228,7 +228,12 @@ class EventReminderManager:
         self.announced_events = set()  # Discord scheduled event IDs that have been announced
         self.announced_calendar = set()  # 'calendar:{name}:{year}' keys already announced
         self.announced_starts = set()  # Discord event IDs whose "has started" post went out
-        self.last_newsletter_id = 0  # highest Faction Newsletter message ID already posted
+        self.last_newsletter_id = 0  # highest Faction Newsletter message ID seen (kept for the record only)
+        # Newest newsletter SEND TIME already posted. Torn's message IDs are not
+        # stable: GDawng's newsletter of 20/12/2026 was 293922081 when posted and
+        # 293922082 after the next restart (Pat's "WE WON" one shifted the same
+        # way), so the ID check posted it twice. The send time does not move.
+        self.last_newsletter_ts = 0
 
     async def load_data(self):
         """Load announced event IDs from JSON"""
@@ -237,6 +242,7 @@ class EventReminderManager:
         self.announced_calendar = set(data.get('announced_calendar', []))
         self.announced_starts = set(data.get('announced_starts', []))
         self.last_newsletter_id = data.get('last_newsletter_id', 0)
+        self.last_newsletter_ts = data.get('last_newsletter_ts', 0)
         logger.info(f'Loaded {len(self.announced_events)} announced event IDs, '
                     f'{len(self.announced_calendar)} announced calendar events, '
                     f'last newsletter ID {self.last_newsletter_id}')
@@ -248,6 +254,7 @@ class EventReminderManager:
             'announced_calendar': list(self.announced_calendar),
             'announced_starts': list(self.announced_starts),
             'last_newsletter_id': self.last_newsletter_id,
+            'last_newsletter_ts': self.last_newsletter_ts,
         })
 
     def _resolve_calendar_date(self, year: int, month: int, day):
@@ -324,22 +331,30 @@ class EventReminderManager:
         need to check Torn mail for the actual details (dates, etc.).
         """
         messages = await fetch_user_messages()
-        newsletter_ids = [int(mid) for mid, m in messages.items() if m.get('type') == 'Faction newsletter']
-        if not newsletter_ids:
+        newsletters = {int(mid): m for mid, m in messages.items()
+                       if m.get('type') == 'Faction newsletter'}
+        if not newsletters:
             return
 
-        if self.last_newsletter_id == 0:
-            # First run - baseline to newest so we don't dump months of history
-            self.last_newsletter_id = max(newsletter_ids)
+        def sent_at(mid):
+            return int(newsletters[mid].get('timestamp') or 0)
+
+        if self.last_newsletter_ts == 0:
+            # First run (or first run after switching from IDs to send times):
+            # baseline to the newest so nothing already posted goes out again.
+            self.last_newsletter_ts = max(sent_at(mid) for mid in newsletters)
+            self.last_newsletter_id = max(newsletters)
             await self.save_data()
             return
 
-        new_ids = sorted(mid for mid in newsletter_ids if mid > self.last_newsletter_id)
+        # New = sent after the newest one already posted, oldest first.
+        new_ids = sorted((mid for mid in newsletters if sent_at(mid) > self.last_newsletter_ts),
+                         key=sent_at)
         if not new_ids:
             return
 
         for mid in new_ids:
-            m = messages[str(mid)]
+            m = newsletters[mid]
             title = (m.get('title') or 'Faction Newsletter').strip()
             if is_newsletter_reply(title):
                 # A member answering the newsletter ("Re: Faction Newsletter:
@@ -363,7 +378,8 @@ class EventReminderManager:
                 await channel.send(embed=embed, view=CreateEventPromptView())
                 logger.info(f'Newsletter nudge posted: "{title}"')
 
-        self.last_newsletter_id = max(new_ids)
+        self.last_newsletter_ts = max(sent_at(mid) for mid in new_ids)
+        self.last_newsletter_id = max(self.last_newsletter_id, max(new_ids))
         await self.save_data()
 
     def _get_channel_for_event(self, event_name: str) -> int:

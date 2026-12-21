@@ -12857,6 +12857,7 @@ def test_newsletter_replies_not_posted():
 
     m = er.EventReminderManager(Bot())
     m.last_newsletter_id = 100
+    m.last_newsletter_ts = 1796375000
 
     async def fake_save():
         pass
@@ -12877,7 +12878,24 @@ def test_newsletter_replies_not_posted():
     finally:
         er.fetch_user_messages, er.CreateEventPromptView = real
     assert len(sent) == 1 and 'Ikaros22' in sent[0] and 'Re:' not in sent[0], sent
-    assert m.last_newsletter_id == 102   # the reply is still marked as seen
+    assert m.last_newsletter_ts == 1796375284   # the reply is still marked as seen
+
+    # 21/12/2026: Torn renumbered a newsletter by +1 after it was posted, and
+    # the ID check posted it again. The same send time under a new ID is old news.
+    sent.clear()
+
+    async def renumbered():
+        return {
+            '103': {'type': 'Faction newsletter', 'title': 'Faction Newsletter: TERMED WAR vs Primeval',
+                    'name': 'Ikaros22', 'timestamp': 1796375140},
+        }
+    er.fetch_user_messages = renumbered
+    er.CreateEventPromptView = lambda: None
+    try:
+        asyncio.run(m.check_newsletters())
+    finally:
+        er.fetch_user_messages, er.CreateEventPromptView = real
+    assert sent == [], sent
 
 
 def test_war_mode_card_points_to_agreed_terms():
