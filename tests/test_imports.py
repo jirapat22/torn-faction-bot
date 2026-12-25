@@ -13050,6 +13050,41 @@ def test_strikes_follow_torn_renames():
     # nothing new: no change, no save
     assert sm.follow_renames({'3340684': 'Pie_man'}) == 0
 
+def test_torn_effect_text_has_one_ending():
+    """Weekly review 26/12/2026: the Christmas Town start post ended "traps!."."""
+    import json
+    import os
+    import tempfile
+    from features.event_reminders import start_post_text, torn_effect
+    from features.torn_events import _torn_detail
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, 'cal.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'events': [
+                {'title': 'Christmas town', 'description': 'Search for treasure and avoid traps!'},
+                {'title': 'Museum Day', 'description': '10% bonus to museum point rewards'},
+            ]}, f)
+        post = start_post_text('Christmas Town', torn_effect('Christmas Town', path))
+        assert post.endswith('avoid traps.') and '!.' not in post
+        line = _torn_detail('Christmas town', path)[0][0]
+        assert 'avoid traps. Pick your start time' in line and '!.' not in line
+        # A description without its own ending still gets exactly one.
+        assert start_post_text('Museum Day', torn_effect('Museum Day', path)).endswith('rewards.')
+
+
+def test_calendar_page_long_events_are_not_48_hours():
+    """Weekly review 26/12/2026: the saved calendar page (what the AI reads)
+    said Christmas Town, 19 to 31 December, "lasts 48 hours"."""
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, 'features', 'wiki', 'calendar.md'), encoding='utf-8') as f:
+        page = f.read()
+    parts = {p.split(' (when')[0]: p for p in page.split('\n## ')}
+    for name, last in (('Christmas Town', 'December 31st'), ('Trick or Treat', 'November 1st')):
+        assert 'lasts 48 hours' not in parts[name] and f'slot time on {last}' in parts[name]
+    assert 'lasts 48 hours' in parts['Museum Day']      # the normal ones stay
+
+
 if __name__ == '__main__':
     test_term_war_tracker()
     test_war_mode_live()
@@ -13302,4 +13337,6 @@ if __name__ == '__main__':
     test_oc_day_counts_match_the_strike_rule()
     test_on_ready_reads_guild_id_from_module()
     test_strikes_follow_torn_renames()
+    test_torn_effect_text_has_one_ending()
+    test_calendar_page_long_events_are_not_48_hours()
     print('All smoke tests passed.')

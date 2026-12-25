@@ -192,7 +192,9 @@ def torn_effect(title, path='data/torn_calendar.json'):
     for e in (saved.get('events') or []):
         if (e.get('title') or '').lower() == (title or '').lower():
             desc = (e.get('description') or '').strip()
-            return re.split(r'(?<=[.!])\s', desc)[0].rstrip('.') if desc else ''
+            # Callers add their own full stop, so drop Torn's "!" too: the
+            # Christmas Town post on 19/12/2026 ended "avoid traps!."
+            return re.split(r'(?<=[.!])\s', desc)[0].rstrip('.!') if desc else ''
     return ''
 
 

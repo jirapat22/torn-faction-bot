@@ -453,7 +453,7 @@ def _torn_detail(title, path):
                 if e in (saved.get('events') or []) and fixed_hour(title) is None else ''
             if desc:
                 # Long descriptions (Christmas Town, Easter) are cut to their first sentence.
-                first = re.split(r'(?<=[.!])\s', desc)[0].rstrip('.')
+                first = re.split(r'(?<=[.!])\s', desc)[0].rstrip('.!')   # we add the full stop ("traps!." once)
                 out.append((f'Torn: {first}.{pick}', re.escape(first.split()[0]) if first else r'$^'))
             elif pick:
                 out.append((pick.strip(), r'start time'))

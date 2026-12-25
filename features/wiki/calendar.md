@@ -7,7 +7,7 @@ Keywords: calendar, events, event, event time slot, time slot, start time, stagg
 To see exact dates when events run, visit Torn's Calendar. Some events have moving dates, some have fixed dates, and some events use an Event Time Slot, where the player can choose a starting time between 10:00 and 16:00 TCT. When no active event is running, the player's competition status reflects the Rock, Paper, Scissors status.
 
 ## Event Time Slot (choosing your start time)
-To improve Torn's performance during high-activity events, players are given a staggered start time. Each player is randomly assigned a time slot between 10:00 TCT and 16:00 TCT in 15-minute increments when their account is created. You can see your event start time at the top of the Calendar page. If you do not like your time slot, you may change it to any other available slot in the drop-down menu, provided it hasn't already been picked by too many other players. Your end time is adjusted to match, so you always get the same 48-hour event duration.
+To improve Torn's performance during high-activity events, players are given a staggered start time. Each player is randomly assigned a time slot between 10:00 TCT and 16:00 TCT in 15-minute increments when their account is created. You can see your event start time at the top of the Calendar page. If you do not like your time slot, you may change it to any other available slot in the drop-down menu, provided it hasn't already been picked by too many other players. Your end time is adjusted to match, so you always get the same 48-hour event duration (Trick or Treat and Christmas Town are longer: they end at your slot time on their last day).
 
 Events with an event time slot: Valentine's Day, St Patrick's Day, Easter Egg Hunt, 420 Day, Museum Day, World Blood Donor Day, World Population Day, World Tiger Day, International Beer Day, Tourism Day, CaffeineCon, Trick or Treat, World Diabetes Day, Slash Wednesday, Christmas Town.
 
@@ -74,7 +74,7 @@ Event time slot: your start is your slot between 10:00 and 16:00 TCT, and it las
 
 ## Trick or Treat (when, what it does)
 October 25th to November 1st. buy a Halloween Basket from Sally's Sweet Shop and get treats by defeating other players; treats are exchanged for basket upgrades and prizes.
-Event time slot: your start is your slot between 10:00 and 16:00 TCT, and it lasts 48 hours.
+Event time slot: your start is your slot between 10:00 and 16:00 TCT on the first day, and it ends at your same slot time on November 1st. This one is longer than the usual 48 hours.
 
 ## World Diabetes Day (when, what it does)
 November 13th to 15th. 3x happy gain from eating candy.
@@ -94,7 +94,7 @@ Event time slot: your start is your slot between 10:00 and 16:00 TCT, and it las
 
 ## Christmas Town (when, what it does)
 December 19th to 31st. Torn's festive theme park opens, with official and player-made maps to search for treasure and avoid traps.
-Event time slot: your start is your slot between 10:00 and 16:00 TCT, and it lasts 48 hours.
+Event time slot: your start is your slot between 10:00 and 16:00 TCT on the first day, and it ends at your same slot time on December 31st. This one is longer than the usual 48 hours.
 
 ## Community events (Halloween, Christmas, URT)
 Halloween and Christmas each bring several weeks of Community Events run by Torn's staff, one of the best times to earn the "Champion" honor bar and other collectibles and awards. URT started as a player-made tournament and became a sanctioned annual event with its own unique prizes. There are also a few rarer daily community events.
