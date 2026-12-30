@@ -1534,6 +1534,41 @@ def test_member_gone_from_faction_and_discord_is_not_retracked_every_other_day()
         inact_mod.load_json = orig
 
 
+def test_left_faction_kick_refuses_when_unsafe():
+    """The 👢 pick is re-checked at press time (security review 30/12/2026):
+    rejoined, re-linked, Torn down, re-verified, staff or a higher role all refuse."""
+    from features.inactivity import kick_refusal
+    import utils.helpers as h
+
+    class R:
+        def __init__(self, rid, pos): self.id, self.position = rid, pos
+        def __ge__(self, o): return self.position >= o.position
+
+    class M:
+        def __init__(self, mid, roles): self.id, self.roles, self.top_role = mid, roles, max(roles, key=lambda r: r.position)
+
+    low, mod, verified = R(1, 1), R(5, 5), R(9, 2)
+    leaver, boss = M(100, [low]), M(7, [mod])
+    entry = {'access_revoked': True, 'discord_id': '100', 'first_gone': 0}
+    mapping = {'100': '42'}
+    orig = h.member_is_management
+    h.member_is_management = lambda m: m.id == 7
+    try:
+        ok = dict(tid='42', entry=entry, member=leaver, invoker=boss, owner_id=1, mapping=mapping,
+                  roster_ids={'5'}, verified_role_id=9)
+        assert kick_refusal(**ok) is None
+        assert 'rejoined' in kick_refusal(**{**ok, 'member': None})
+        assert 'link changed' in kick_refusal(**{**ok, 'mapping': {'100': '43'}})
+        assert "didn't answer" in kick_refusal(**{**ok, 'roster_ids': None})
+        assert 'back in the faction' in kick_refusal(**{**ok, 'roster_ids': {'42'}})
+        assert 'verified role' in kick_refusal(**{**ok, 'member': M(100, [low, verified])})
+        assert 'staff' in kick_refusal(**{**ok, 'member': M(100, [low]), 'owner_id': 100})
+        assert 'as high as yours' in kick_refusal(**{**ok, 'invoker': M(8, [low])})
+        assert "own role" in kick_refusal(**{**ok, 'invoker': None})
+    finally:
+        h.member_is_management = orig
+
+
 def test_left_faction_kick_offers_only_revoked_members_still_here():
     """👢 Kick (Pat 30/12/2026) only offers people past the grace period
     (role already removed) who are still in the server, and the button is
@@ -13207,6 +13242,7 @@ if __name__ == '__main__':
     test_member_gone_from_faction_and_discord_is_not_retracked_every_other_day()
     test_left_faction_access_revoked_after_grace_period()
     test_left_faction_kick_offers_only_revoked_members_still_here()
+    test_left_faction_kick_refuses_when_unsafe()
     test_follow_warning_pings_only_the_member_in_that_country()
     test_follow_warning_cooldown_suppresses_repeats()
     test_follow_warning_tells_unregistered_members_how_to_fix_it()

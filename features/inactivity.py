@@ -173,6 +173,29 @@ def kick_candidates(left_faction, guild_member_ids):
                   key=lambda te: te[1].get('torn_name', '').lower())
 
 
+def kick_refusal(tid, entry, member, invoker, owner_id, mapping, roster_ids, verified_role_id):
+    """Why this kick must NOT happen right now, or None. Checked at press time,
+    because the daily check that built the list can be up to a day old."""
+    if not entry or not entry.get('access_revoked') or member is None:
+        return 'They already rejoined or left the server, nothing done.'
+    if invoker is None:
+        return "Couldn't check your own role, nothing done."
+    if str(mapping.get(str(member.id), '')) != str(tid):
+        return 'Their Discord link changed since the alert, nothing done.'
+    if roster_ids is None:
+        return "Torn didn't answer, so I can't confirm they're still out. Try again in a minute."
+    if str(tid) in roster_ids:
+        return "They're back in the faction, nothing done."
+    if verified_role_id and any(r.id == verified_role_id for r in member.roles):
+        return 'They have the verified role again, nothing done.'
+    from utils.helpers import member_is_management
+    if member.id == owner_id or member_is_management(member):
+        return "That's staff, I won't kick them."
+    if invoker.id != owner_id and member.top_role >= invoker.top_role:
+        return 'Their role is as high as yours or higher, ask someone above them.'
+    return None
+
+
 class LeftFactionKickView(discord.ui.View):
     """👢 Kick on the Left Faction alert (Pat 30/12/2026: a person decides, one
     tap). Persistent: one fixed custom_id, the names are read from the tracker
@@ -219,10 +242,14 @@ class _KickPickView(discord.ui.View):
         entry = self.tracker.left_faction.get(tid)
         guild = interaction.guild
         member = guild.get_member(int(entry['discord_id'])) if entry and guild else None
-        if not entry or not entry.get('access_revoked') or member is None:
-            # Re-checked at press time: they may have rejoined or left since the list opened.
-            await interaction.edit_original_response(content='They already rejoined or left the server, nothing done.',
-                                                     view=None)
+        roster = await fetch_faction_members() if member else None
+        vs = getattr(self.tracker, 'verification_system', None)
+        why = kick_refusal(tid, entry, member, guild.get_member(interaction.user.id) if guild else None,
+                           guild.owner_id if guild else None, self.tracker.user_mapping,
+                           None if roster is None else {str(k) for k in roster},
+                           vs.config.get('verified_role_id') if vs and vs.config else None)
+        if why:
+            await interaction.edit_original_response(content=why, view=None)
             return
         name = entry.get('torn_name', tid)
         try:
