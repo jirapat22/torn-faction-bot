@@ -1560,10 +1560,12 @@ def test_left_faction_kick_refuses_when_unsafe():
         assert 'rejoined' in kick_refusal(**{**ok, 'member': None})
         assert 'link changed' in kick_refusal(**{**ok, 'mapping': {'100': '43'}})
         assert "didn't answer" in kick_refusal(**{**ok, 'roster_ids': None})
+        assert "didn't answer" in kick_refusal(**{**ok, 'roster_ids': set()})
+        assert 'Only management' in kick_refusal(**{**ok, 'invoker': M(8, [mod, R(6, 6)])})
         assert 'back in the faction' in kick_refusal(**{**ok, 'roster_ids': {'42'}})
         assert 'verified role' in kick_refusal(**{**ok, 'member': M(100, [low, verified])})
         assert 'staff' in kick_refusal(**{**ok, 'member': M(100, [low]), 'owner_id': 100})
-        assert 'as high as yours' in kick_refusal(**{**ok, 'invoker': M(8, [low])})
+        assert 'as high as yours' in kick_refusal(**{**ok, 'invoker': M(7, [low])})
         assert "own role" in kick_refusal(**{**ok, 'invoker': None})
     finally:
         h.member_is_management = orig

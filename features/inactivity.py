@@ -180,15 +180,17 @@ def kick_refusal(tid, entry, member, invoker, owner_id, mapping, roster_ids, ver
         return 'They already rejoined or left the server, nothing done.'
     if invoker is None:
         return "Couldn't check your own role, nothing done."
+    from utils.helpers import member_is_management
+    if invoker.id != owner_id and not member_is_management(invoker):
+        return 'Only management can kick, nothing done.'
     if str(mapping.get(str(member.id), '')) != str(tid):
         return 'Their Discord link changed since the alert, nothing done.'
-    if roster_ids is None:
+    if not roster_ids:  # an empty roster is a failed read, never "everyone left"
         return "Torn didn't answer, so I can't confirm they're still out. Try again in a minute."
     if str(tid) in roster_ids:
         return "They're back in the faction, nothing done."
     if verified_role_id and any(r.id == verified_role_id for r in member.roles):
         return 'They have the verified role again, nothing done.'
-    from utils.helpers import member_is_management
     if member.id == owner_id or member_is_management(member):
         return "That's staff, I won't kick them."
     if invoker.id != owner_id and member.top_role >= invoker.top_role:
@@ -246,7 +248,7 @@ class _KickPickView(discord.ui.View):
         vs = getattr(self.tracker, 'verification_system', None)
         why = kick_refusal(tid, entry, member, guild.get_member(interaction.user.id) if guild else None,
                            guild.owner_id if guild else None, self.tracker.user_mapping,
-                           None if roster is None else {str(k) for k in roster},
+                           {str(k) for k in roster} if roster else None,
                            vs.config.get('verified_role_id') if vs and vs.config else None)
         if why:
             await interaction.edit_original_response(content=why, view=None)
