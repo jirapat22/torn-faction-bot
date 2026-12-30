@@ -165,6 +165,86 @@ def inactive_strike_candidates(critical_members, notices, is_open=None):
     return out
 
 
+def kick_candidates(left_faction, guild_member_ids):
+    """Who 👢 Kick offers: left the faction, verified role already removed (so
+    past the grace period), and still in the server. Sorted by name."""
+    return sorted(((tid, e) for tid, e in left_faction.items()
+                   if e.get('access_revoked') and str(e.get('discord_id')) in guild_member_ids),
+                  key=lambda te: te[1].get('torn_name', '').lower())
+
+
+class LeftFactionKickView(discord.ui.View):
+    """👢 Kick on the Left Faction alert (Pat 30/12/2026: a person decides, one
+    tap). Persistent: one fixed custom_id, the names are read from the tracker
+    when pressed, so it keeps working after a restart."""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label='Kick someone who left', emoji='👢', style=discord.ButtonStyle.danger,
+                       custom_id='leftfaction:kick')
+    async def kick(self, interaction: discord.Interaction, button: discord.ui.Button):
+        from utils.helpers import is_management
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        if not is_management(interaction):
+            await interaction.followup.send('Only management can kick.', ephemeral=True)
+            return
+        tracker = getattr(interaction.client, 'inactivity_tracker', None)
+        guild = interaction.guild
+        ids = {str(m.id) for m in guild.members} if guild else set()
+        cands = kick_candidates(tracker.left_faction, ids) if tracker else []
+        if not cands:
+            await interaction.followup.send('Nobody to kick: everyone who left is already gone or back 👍',
+                                            ephemeral=True)
+            return
+        await interaction.followup.send('Who should go? This kicks them from the Discord server only.',
+                                        view=_KickPickView(tracker, cands[:25]), ephemeral=True)
+
+
+class _KickPickView(discord.ui.View):
+    def __init__(self, tracker, cands):
+        super().__init__(timeout=300)
+        self.tracker = tracker
+        self.cands = dict(cands)
+        sel = discord.ui.Select(placeholder='Pick a member', options=[
+            discord.SelectOption(label=e.get('torn_name', tid)[:100], value=tid,
+                                 description=f'Left {(time.time() - e["first_gone"]) / 86400:.0f}d ago')
+            for tid, e in cands])
+        sel.callback = self.picked
+        self.add_item(sel)
+
+    async def picked(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        tid = interaction.data['values'][0]
+        entry = self.tracker.left_faction.get(tid)
+        guild = interaction.guild
+        member = guild.get_member(int(entry['discord_id'])) if entry and guild else None
+        if not entry or not entry.get('access_revoked') or member is None:
+            # Re-checked at press time: they may have rejoined or left since the list opened.
+            await interaction.edit_original_response(content='They already rejoined or left the server, nothing done.',
+                                                     view=None)
+            return
+        name = entry.get('torn_name', tid)
+        try:
+            await member.kick(reason=f'Left the faction, kicked by {interaction.user} via 👢')
+        except discord.Forbidden:
+            await interaction.edit_original_response(
+                content="I'm not allowed to kick. Give the bot role **Kick Members** and put it above theirs.",
+                view=None)
+            return
+        except Exception as e:
+            logger.error(f'Left-faction kick of {name} failed: {e}')
+            await interaction.edit_original_response(content=f'Kick failed: {e}', view=None)
+            return
+        logger.info(f'Left-faction: {interaction.user} kicked {name} ({entry["discord_id"]})')
+        await interaction.edit_original_response(content=f'👢 Kicked **{name}**.', view=None)
+        try:
+            await interaction.channel.send(f'👢 **{name}** was kicked from the server by {interaction.user.mention} '
+                                           f'(left the faction).')
+        except Exception as e:
+            logger.error(f'Left-faction kick note failed: {e}')
+
+
 class InactivityTracker:
     """Tracks member activity on Torn and sends inactivity alerts"""
 
@@ -920,7 +1000,14 @@ class InactivityTracker:
         except Exception as e:
             logger.error(f'Notice lookup failed: {e}')
 
-        await self._send_inactivity_alert(channel, warning_members, critical_members, total_checked, oc_warning, oc_critical, left_alerts, oc_no_slots, notices=notices)
+        # Each leaver is announced once (Pat 30/12/2026: GehrmanSparrow came up every day).
+        new_left = [a for a in left_alerts
+                    if not self.left_faction.get(str(a['torn_id']), {}).get('alerted')]
+        await self._send_inactivity_alert(channel, warning_members, critical_members, total_checked, oc_warning, oc_critical, new_left, oc_no_slots, notices=notices)
+        if new_left:
+            for a in new_left:
+                self.left_faction[str(a['torn_id'])]['alerted'] = True
+            await self.save_left_faction_data()
         try:
             await self.post_trial_alerts(channel, trial_warn, trial_failed, trial_passed)
         except Exception as e:
@@ -1366,7 +1453,8 @@ class InactivityTracker:
 
             header = (f'**{plural(len(left_faction), "verified Discord member")}** {verb(len(left_faction), "has", "have")} not returned to the '
                       f'faction in {LEFT_FACTION_ALERT_DAYS}+ days. Their verified role is removed, '
-                      f'so they keep only the access @everyone has:\n\n')
+                      f'so they keep only the access @everyone has. Tap 👢 to kick someone '
+                      f'from the server:\n\n')
             chunks = []
             current = header
             for line in lines:
@@ -1380,7 +1468,8 @@ class InactivityTracker:
             for i, chunk in enumerate(chunks):
                 title = '👋 Left Faction Alert' if i == 0 else '👋 Left Faction (continued)'
                 embed = create_embed(title=title, description=chunk.strip(), color=EMBED_COLOR_WARNING)
-                await channel.send(embed=embed)
+                last = i == len(chunks) - 1
+                await channel.send(embed=embed, view=LeftFactionKickView() if last else None)
             logger.info(f'Sent left-faction alert for {len(left_faction)} members')
 
     def get_all_mappings(self):

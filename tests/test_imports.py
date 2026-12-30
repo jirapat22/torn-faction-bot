@@ -1534,6 +1534,29 @@ def test_member_gone_from_faction_and_discord_is_not_retracked_every_other_day()
         inact_mod.load_json = orig
 
 
+def test_left_faction_kick_offers_only_revoked_members_still_here():
+    """👢 Kick (Pat 30/12/2026) only offers people past the grace period
+    (role already removed) who are still in the server, and the button is
+    persistent so old alerts keep working after a restart."""
+    import asyncio
+    from features.inactivity import kick_candidates, LeftFactionKickView
+    lf = {
+        '1': {'first_gone': 0, 'torn_name': 'zed', 'discord_id': '100', 'access_revoked': True},
+        '2': {'first_gone': 0, 'torn_name': 'Amy', 'discord_id': '200', 'access_revoked': True},
+        '3': {'first_gone': 0, 'torn_name': 'InGrace', 'discord_id': '300'},
+        '4': {'first_gone': 0, 'torn_name': 'GoneAlready', 'discord_id': '400', 'access_revoked': True},
+    }
+    got = kick_candidates(lf, {'100', '200', '300'})
+    assert [e['torn_name'] for _, e in got] == ['Amy', 'zed'], got
+    assert kick_candidates({}, {'1'}) == []
+
+    async def build():
+        v = LeftFactionKickView()
+        return v.timeout, [c.custom_id for c in v.children]
+    timeout, ids = asyncio.run(build())
+    assert timeout is None and ids == ['leftfaction:kick']
+
+
 def test_left_faction_access_revoked_after_grace_period():
     """
     Someone who leaves the faction keeps their verified role (and so their
@@ -13183,6 +13206,7 @@ if __name__ == '__main__':
     test_retry_preserves_already_good_payload()
     test_member_gone_from_faction_and_discord_is_not_retracked_every_other_day()
     test_left_faction_access_revoked_after_grace_period()
+    test_left_faction_kick_offers_only_revoked_members_still_here()
     test_follow_warning_pings_only_the_member_in_that_country()
     test_follow_warning_cooldown_suppresses_repeats()
     test_follow_warning_tells_unregistered_members_how_to_fix_it()

@@ -255,6 +255,10 @@ async def on_ready():
         await inactivity_tracker.load_oc_data()
         await inactivity_tracker.load_trial_data()
         await inactivity_tracker.load_left_faction_data()
+        # 👢 Kick on Left Faction alerts reads the tracker when pressed.
+        from features.inactivity import LeftFactionKickView
+        bot.inactivity_tracker = inactivity_tracker
+        bot.add_view(LeftFactionKickView())
 
         # Strike ledger. Constructed early because the detections below hand
         # it candidates, and its buttons have to be re-registered on startup.
