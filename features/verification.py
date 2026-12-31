@@ -99,11 +99,6 @@ class VerificationSystem:
             'last_action': player_data.get('last_action', {}).get('timestamp', 0)
         }
 
-    def _access_removed(self, torn_id):
-        """True if the left-faction check took this person's verified role away."""
-        tracked = getattr(self.inactivity_tracker, 'left_faction', None) or {}
-        return bool(tracked.get(str(torn_id), {}).get('access_revoked'))
-
     async def _reapply(self, member, guild, torn_id):
         """
         Put back the nickname and role for somebody who is already on record.
@@ -174,15 +169,15 @@ class VerificationSystem:
             # telling him to go find an admin. Re-apply instead: he is asking
             # for exactly what the record already says.
             if str(existing_torn_id) == str(torn_id):
-                if self._access_removed(torn_id):
-                    # Ask Torn: the tracker only clears a rejoiner once a day.
+                if self.config.get('require_faction'):
+                    # The record outlives membership, so a leaver still has one.
                     from config import TORN_FACTION_ID
                     info = await self.verify_torn_id(torn_id)
                     if not info:
                         return False, ('Could not check your faction with Torn right now. '
                                        'Please try again in a few minutes.')
                     if info['faction_id'] != TORN_FACTION_ID:
-                        return False, ('Your access was removed because you left Ascended Punks. '
+                        return False, ('Torn shows you are not in Ascended Punks right now. '
                                        'Once you are back in, run `/register` again.')
                 healed = await self._reapply(member, guild, torn_id)
                 if healed:
@@ -455,12 +450,12 @@ class VerificationSystem:
 
     async def fixrole_members(self, guild):
         """
-        Give the configured verified role to any already-registered member missing it,
-        except leavers whose role was removed on purpose.
+        Give the configured verified role to any already-registered member missing it
+        who is in the faction right now (records outlive membership).
 
         Returns:
             {'fixed': int, 'already_has_role': int, 'failed': int, 'role': discord.Role}
-            or None if no verified role is configured / it no longer exists.
+            or None if there is no verified role, or Torn's roster could not be read.
         """
         verified_role_id = self.config.get('verified_role_id')
         if not verified_role_id:
@@ -470,6 +465,12 @@ class VerificationSystem:
         if not role:
             return None
 
+        from utils.torn_api import fetch_faction_members
+        roster = {str(tid) for tid in await fetch_faction_members() or {}}
+        if not roster:
+            logger.warning('Role fix: could not read the faction roster, skipped')
+            return None
+
         fixed_count = 0
         failed_count = 0
         already_has_role = 0
@@ -477,7 +478,7 @@ class VerificationSystem:
         for discord_id, data in self.verified_users.items():
             try:
                 member_obj = guild.get_member(int(discord_id))
-                if not member_obj or self._access_removed(data.get('torn_id')):
+                if not member_obj or str(data.get('torn_id')) not in roster:
                     continue
 
                 if role in member_obj.roles:
@@ -891,7 +892,7 @@ async def setup_verification_commands(bot, verification_system: VerificationSyst
 
             result = await verification_system.fixrole_members(guild)
             if result is None:
-                await interaction.followup.send('Verified role not found. It may have been deleted.', ephemeral=True)
+                await interaction.followup.send('Nothing changed: the verified role is missing, or Torn did not answer. Try again in a minute.', ephemeral=True)
                 return
 
             embed = create_embed(

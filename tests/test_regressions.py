@@ -392,6 +392,7 @@ def test_left_faction_role_is_not_given_back():
     from types import SimpleNamespace as NS
     from config import TORN_FACTION_ID
     from features.verification import VerificationSystem
+    import utils.torn_api as torn_api
 
     role = NS(id=9)
 
@@ -408,11 +409,18 @@ def test_left_faction_role_is_not_given_back():
     left, stays = Member(1), Member(2)
     guild = NS(get_role=lambda i: role, get_member=lambda i: {1: left, 2: stays}.get(i))
     vs = VerificationSystem.__new__(VerificationSystem)
-    vs.config = {'verified_role_id': 9}
+    vs.config = {'verified_role_id': 9, 'require_faction': True}
     vs.verified_users = {'1': {'torn_id': 100}, '2': {'torn_id': 200}}
-    vs.inactivity_tracker = NS(left_faction={'100': {'access_revoked': True}})
+    rosters = [None, {'200': {}}]  # Torn down first, then a good read
 
-    out = asyncio.run(vs.fixrole_members(guild))
+    async def roster():
+        return rosters.pop(0)
+    real, torn_api.fetch_faction_members = torn_api.fetch_faction_members, roster
+    try:
+        assert asyncio.run(vs.fixrole_members(guild)) is None and stays.roles == []
+        out = asyncio.run(vs.fixrole_members(guild))
+    finally:
+        torn_api.fetch_faction_members = real
     assert out['fixed'] == 1 and left.roles == [] and stays.roles == [role]
 
     faction = {'id': 0}
@@ -422,8 +430,8 @@ def test_left_faction_role_is_not_given_back():
     vs.verify_torn_id = verify
     ask = NS(user=left, guild=guild)
     ok, msg = asyncio.run(vs.register_user(ask, 100))
-    assert not ok and 'left' in msg and left.roles == []
+    assert not ok and 'not in Ascended Punks' in msg and left.roles == []
 
-    faction['id'] = TORN_FACTION_ID  # rejoined, tracker not cleared yet
+    faction['id'] = TORN_FACTION_ID  # rejoined
     ok, _ = asyncio.run(vs.register_user(ask, 100))
     assert ok and left.roles == [role]
