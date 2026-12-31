@@ -383,3 +383,47 @@ def test_role_sync_follows_torn_rename():
     m.nick = 'Old [3340684]'
     assert not asyncio.run(rs.sync_member_name(m, '3340684', 'Pie_man'))
     assert m.nick == 'Old [3340684]'
+
+
+def test_left_faction_role_is_not_given_back():
+    """31/12/2026: the daily role fix re-added a leaver's role 4 seconds after
+    the left-faction check removed it, and /register would have done the same."""
+    import asyncio
+    from types import SimpleNamespace as NS
+    from config import TORN_FACTION_ID
+    from features.verification import VerificationSystem
+
+    role = NS(id=9)
+
+    class Member:
+        def __init__(self, mid):
+            self.id, self.roles, self.nick = mid, [], None
+
+        async def add_roles(self, r):
+            self.roles.append(r)
+
+        async def edit(self, nick):
+            self.nick = nick
+
+    left, stays = Member(1), Member(2)
+    guild = NS(get_role=lambda i: role, get_member=lambda i: {1: left, 2: stays}.get(i))
+    vs = VerificationSystem.__new__(VerificationSystem)
+    vs.config = {'verified_role_id': 9}
+    vs.verified_users = {'1': {'torn_id': 100}, '2': {'torn_id': 200}}
+    vs.inactivity_tracker = NS(left_faction={'100': {'access_revoked': True}})
+
+    out = asyncio.run(vs.fixrole_members(guild))
+    assert out['fixed'] == 1 and left.roles == [] and stays.roles == [role]
+
+    faction = {'id': 0}
+
+    async def verify(tid):
+        return {'name': 'X', 'faction_id': faction['id'], 'faction_tag': ''}
+    vs.verify_torn_id = verify
+    ask = NS(user=left, guild=guild)
+    ok, msg = asyncio.run(vs.register_user(ask, 100))
+    assert not ok and 'left' in msg and left.roles == []
+
+    faction['id'] = TORN_FACTION_ID  # rejoined, tracker not cleared yet
+    ok, _ = asyncio.run(vs.register_user(ask, 100))
+    assert ok and left.roles == [role]
