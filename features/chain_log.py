@@ -13,11 +13,10 @@ How it fills itself, in one loop (every 5 minutes):
   2. While the backfill is not finished, also read one OLDER page (1 call),
      walking back BACKFILL_DAYS. That is how the last 2 months get filled in.
   3. Fetch up to REPORTS_PER_TICK chain reports from the queue, newest first.
-So new chains are saved within minutes and the backfill trickles in gently
+So new chains are saved within minutes of ending and the backfill trickles in gently
 (~180 reports an hour) instead of hammering Torn.
 
-Chains are keyed by Torn's real chain ID. The old 24h store keys them by
-LENGTH ("chain 10"), so two 10-hit chains in a day counted as one there.
+Chains are keyed by Torn's real chain ID.
 
 None-vs-empty: a failed list or report fetch changes nothing and is retried
 next tick. A report that fails MAX_ATTEMPTS times is dropped from the queue
@@ -39,6 +38,10 @@ BACKFILL_DAYS = 60        # how far back the one-off backfill reaches
 REPORTS_PER_TICK = 15     # chain reports fetched per 5-minute tick
 MAX_ATTEMPTS = 5
 DAY = 86400
+# Torn lists a chain while it is still running, with `end` = when its timer
+# would run out. Saving it then froze the 500 chain of 05/12/2026 at 82 hits.
+# The minute covers a cached list page that missed the latest hit.
+FINISHED_MARGIN = 60
 
 
 def slim_report(report):
@@ -87,7 +90,11 @@ class ChainLog:
                 del store[cid]
 
     def _enqueue(self, chains, now):
-        """Queue chains from a list page that aren't saved yet. Returns the oldest end seen."""
+        """
+        Queue finished chains from a list page that aren't saved yet, or whose
+        saved copy no longer matches Torn (it was read mid-chain). Returns the
+        oldest end seen.
+        """
         oldest = None
         for c in chains or []:
             cid = str(c.get('id'))
@@ -95,7 +102,10 @@ class ChainLog:
             oldest = end if oldest is None else min(oldest, end)
             if end < now - RETENTION_DAYS * DAY:
                 continue
-            if cid in self.chains or cid in self.queue or cid in self.missing:
+            if end > now - FINISHED_MARGIN or cid in self.queue or cid in self.missing:
+                continue
+            saved = self.chains.get(cid)
+            if saved and saved.get('end') == end and saved.get('length') == c.get('chain', saved.get('length')):
                 continue
             self.queue[cid] = {'end': end, 'attempts': 0}
         return oldest

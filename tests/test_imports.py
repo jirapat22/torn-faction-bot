@@ -8375,6 +8375,79 @@ def test_chain_log_slims_reports_and_summarises_members():
     assert all(len(p) <= 3900 for p in parts) and len(parts) <= 5
 
 
+def test_chain_log_waits_for_the_chain_to_finish_and_repairs_partial_ones():
+    """
+    Weekly review 02/01/2027: Torn lists a RUNNING chain with its end in the
+    future, and the log saved it right then, so a 500 chain was kept as 82
+    hits. Running chains wait, and a saved copy that differs from Torn's
+    finished one is fetched again and replaced.
+    """
+    import asyncio, tempfile, os
+    from features import chain_log as cl
+
+    now = 1_800_000_000
+    log = cl.ChainLog(os.path.join(tempfile.mkdtemp(), 'chain_log.json'))
+    log.backfill_done = True
+    log.backfill_cursor = now
+    page = [{'id': 5, 'chain': 10, 'start': now - 400, 'end': now + 200}]
+    report = {'start': now - 400, 'end': now + 500, 'details': {'chain': 16, 'respect': 50},
+              'attackers': [{'id': 1, 'attacks': {'total': 16}, 'respect': {'total': 50}}]}
+    fetched = []
+
+    async def fake_page(to=None):
+        return page
+
+    async def fake_report(selections=None, path_id=None):
+        fetched.append(path_id)
+        return {'chainreport': report}
+    log._list_page = fake_page
+    original = cl.torn_api.fetch_faction_data_v2
+    cl.torn_api.fetch_faction_data_v2 = fake_report
+    try:
+        asyncio.run(log.tick(now=now))
+        assert not fetched and not log.chains and not log.queue, 'a running chain is left alone'
+
+        page[0].update(chain=16, end=now + 500)
+        log.chains['5'] = {'start': now - 400, 'end': now + 200, 'length': 10, 'respect': 30, 'hits': {'1': [10, 30]}}
+        asyncio.run(log.tick(now=now + 900))
+        assert log.chains['5']['length'] == 16 and log.chains['5']['hits'] == {'1': [16, 50.0]}
+        asyncio.run(log.tick(now=now + 1200))
+        assert fetched == ['5'], 'a copy that matches Torn is not read again'
+    finally:
+        cl.torn_api.fetch_faction_data_v2 = original
+
+
+def test_chain_board_keeps_two_chains_of_the_same_length():
+    """Two 16-hit chains in one day both count: they are told apart by start time, not length."""
+    import asyncio
+    from features.chains import ChainTracker
+    from utils.helpers import get_current_timestamp
+
+    now = get_current_timestamp()
+    t = ChainTracker.__new__(ChainTracker)
+    t.chain_session = {'chains': []}
+
+    async def nothing(*a, **k):
+        return None
+    t.save_chain_session = nothing
+
+    def rep(start):
+        return {'chain': 16, 'start': start, 'end': start + 600, 'respect': 40, 'members': {'1': {'attacks': 16, 'respect': 40}}}
+    first, second = rep(now - 9000), rep(now - 3000)
+    for r in (first, first, second):
+        asyncio.run(t._save_chain_member_data(r))
+    assert len(t.chain_session['chains']) == 2
+
+    async def last_report():
+        return second
+
+    async def chains_list():
+        return {str(i): {k: r[k] for k in ('chain', 'start', 'end', 'respect')} for i, r in ((70, first), (71, second))}
+    t.get_chain_report, t._fetch_chains_list = last_report, chains_list
+    agg = asyncio.run(t.get_aggregated_chain_data())
+    assert agg['members']['1']['attacks'] == 32 and agg['chain_count'] == 2 and agg['total_respect'] == 80
+
+
 def test_ask_ai_quotes_rules_from_the_rulebook_copy():
     """
     "@ApexPunk what's the OC rule?" must quote the real rulebook, not the
@@ -13300,6 +13373,8 @@ if __name__ == '__main__':
     test_ask_ai_reads_member_and_bot_role_mentions()
     test_ask_ai_faction_rankings_and_record_gaps()
     test_chain_log_slims_reports_and_summarises_members()
+    test_chain_log_waits_for_the_chain_to_finish_and_repairs_partial_ones()
+    test_chain_board_keeps_two_chains_of_the_same_length()
     test_ask_ai_quotes_rules_from_the_rulebook_copy()
     test_ask_ai_audit_fixes_chat_numbers_war_order_and_groq_hiccups()
     test_ask_aigw_first_with_the_own_chain_behind()

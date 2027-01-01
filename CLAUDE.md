@@ -225,7 +225,7 @@ Activity profiles of leavers are now kept 365 days (not 7) so they can be asked 
 
 `data/*.json` is gitignored and lives in `~/Projects/mac-server/data/apexpunk/` on the Mac, mounted into the container (it survives rebuilds). Files are written atomically via `utils/helpers.py`. There is no migration system, new fields must be read defensively with `.get(...)` and backfilled on write, because live records predate them.
 
-Anything accumulating per-player needs an explicit retention policy; several files grow forever otherwise. Current ones: activity profiles prune after 365 days absent from the roster (kept for "@bot" lookups), chain_session keeps 24 hours (live board only; it keys chains by LENGTH, so two same-length chains in a day collide), `chain_log.json` keeps a year of per-member chain hits keyed by Torn's real chain ID (`features/chain_log.py`, ~2 MB/year, backfilled 60 days at 15 reports per 5-minute tick).
+Anything accumulating per-player needs an explicit retention policy; several files grow forever otherwise. Current ones: activity profiles prune after 365 days absent from the roster (kept for "@bot" lookups), chain_session keeps 24 hours (live board only; `chain_id` there is the chain's LENGTH, so chains are told apart by start time), `chain_log.json` keeps a year of per-member chain hits keyed by Torn's real chain ID (`features/chain_log.py`, ~2 MB/year, backfilled 60 days at 15 reports per 5-minute tick; only FINISHED chains are saved: Torn lists a running one with `end` in the future, and saving those froze 21 chains short, the 500 of 05/12/2026 at 82 hits, until 02/01/2027. A saved chain that differs from Torn's list is read again).
 
 ## Conventions
 

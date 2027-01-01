@@ -129,9 +129,10 @@ class ChainTracker:
         chain_id = chainreport.get('chain', 0)
         members = chainreport.get('members', {})
 
-        # Don't save duplicates
+        # Don't save duplicates. By start time: chain_id is the chain's LENGTH,
+        # so a second 16-hit chain looked like one already saved.
         for existing in self.chain_session.get('chains', []):
-            if existing.get('chain_id') == chain_id:
+            if existing.get('start') == chainreport.get('start', 0):
                 return
 
         # Auto-clear entries older than 24 hours
@@ -199,13 +200,13 @@ class ChainTracker:
             c for c in self.chain_session.get('chains', [])
             if now - c.get('timestamp', 0) < 86400
         ]
-        saved_chain_ids = {c.get('chain_id') for c in saved_chains}
+        saved_starts = {c.get('start') for c in saved_chains}   # not chain_id, that is the length
 
         # Include the current chainreport (most recent completed) if not already saved
         current_report = await self.get_chain_report()
         if current_report and current_report.get('members'):
             report_chain_id = current_report.get('chain', 0)
-            if report_chain_id not in saved_chain_ids:
+            if current_report.get('start', 0) not in saved_starts:
                 saved_chains.append({
                     'chain_id': report_chain_id,
                     'timestamp': current_report.get('end', now),
@@ -214,7 +215,7 @@ class ChainTracker:
                     'end': current_report.get('end', 0),
                     'members': current_report.get('members', {})
                 })
-                saved_chain_ids.add(report_chain_id)
+                saved_starts.add(current_report.get('start', 0))
 
         # Fetch chains list to find other chains in last 24h (totals only, no per-member)
         chains_list = await self._fetch_chains_list()
@@ -229,7 +230,7 @@ class ChainTracker:
             chain_num = cdata.get('chain', int(cid))
             if end_time and now - end_time < 86400:
                 # Check if we already have per-member data for this chain
-                if int(cid) not in saved_chain_ids and chain_num not in saved_chain_ids:
+                if cdata.get('start', 0) not in saved_starts:
                     other_chains.append({
                         'chain_id': chain_num,
                         'respect': float(cdata.get('respect', 0)),
