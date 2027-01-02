@@ -58,6 +58,56 @@ TORN_EVENT_DAYS = {
 }
 DEFAULT_TORN_EVENT_DAYS = 2
 
+# The faction newsletter's schedule (Pat, 03/01/2027). Listed quietly: no post
+# when created and no 35 hour reminder ("no reminder need").
+PLAN_PREFIX = 'plan:'
+PLANNED_WARS = ('2027-01-15', '2027-01-29', '2027-02-12', '2027-02-19', '2027-02-26')
+PLANNED_JUMPS = ('2027-01-05', '2027-01-09', '2027-01-20', '2027-01-24')   # from 18:00 TCT, 24h
+# Torn's own events from the same newsletter, listed now instead of 14 days ahead.
+LISTED_EARLY = {'torn:Awareness Week:2027', 'torn:Weekend Road Trip:2027', "torn:Valentine's Day:2027"}
+
+
+def planned(now, war_starts=()):
+    """
+    The newsletter's wars and happy jumps. A planned war is a placeholder: it
+    goes once Torn has a real war for that weekend (the normal war event takes
+    over), or once its own start passes, because a started event with "war" in
+    its name switches the enemy and chain alerts on.
+    """
+    out = {}
+    for d in PLANNED_WARS:
+        start = datetime.fromisoformat(f'{d}T12:00+00:00')
+        real = any(start - timedelta(days=2) <= datetime.fromtimestamp(s, timezone.utc)
+                   <= start + timedelta(days=3) for s in war_starts)
+        if real or start <= now:
+            continue
+        out[f'{PLAN_PREFIX}war:{d}'] = {
+            'name': '⚔️ Ranked war (exact time to come)',
+            'start': int(start.timestamp()),
+            'end': int((start + timedelta(days=2, hours=12)).timestamp()),
+            'description': ('Planned war weekend from the faction newsletter. The real start '
+                            'time replaces this once Torn has matched us.'),
+        }
+    for d in PLANNED_JUMPS:
+        start = datetime.fromisoformat(f'{d}T18:00+00:00')
+        end = start + timedelta(hours=24)
+        if end <= now:
+            continue
+        out[f'{PLAN_PREFIX}jump:{d}'] = {
+            'name': '💊 Happy Jump boost (24h)',
+            'start': int(start.timestamp()),
+            'end': int(end.timestamp()),
+            'description': ('Faction Happy Jump boost for 24 hours from 18:00 TCT. '
+                            'Mostly worth it for a stat below 1m.'),
+        }
+    return out
+
+
+def quiet_event_ids(state_file=None):
+    """Discord ids of the newsletter's own events, which get no reminder."""
+    state = load_json(state_file or STATE_FILE, default={}) or {}
+    return {str(v.get('id')) for k, v in state.items() if k.startswith(PLAN_PREFIX)}
+
 
 def resolve_date(year, month, day):
     """
@@ -85,7 +135,7 @@ def torn_event_window(name, month, day, now):
 
 
 def desired(now, calendar_events, chain_event=None, upcoming_war=None,
-            horizon_days=HORIZON_DAYS):
+            horizon_days=HORIZON_DAYS, war_starts=()):
     """
     What the Events tab should contain. Pure, so the whole decision is
     testable without Discord.
@@ -95,7 +145,7 @@ def desired(now, calendar_events, chain_event=None, upcoming_war=None,
     rather than recreated: recreating would drop everybody's Interested mark
     every time the bot restarted.
     """
-    out = {}
+    out = planned(now, war_starts)
     horizon = now + timedelta(days=horizon_days)
 
     for name, month, day in (calendar_events or []):
@@ -104,11 +154,12 @@ def desired(now, calendar_events, chain_event=None, upcoming_war=None,
         # rolls an occurrence that has ended forward to next year under
         # exactly that condition, so the window it returns always ends in the
         # future. A second check would be dead code pretending to be a guard.
-        if start > horizon:
+        key = f'torn:{name}:{start.year}'
+        if start > horizon and key not in LISTED_EARLY:
             continue
         from features.torn_events import fixed_hour
         label = name.format(year=start.year)
-        out[f'torn:{name}:{start.year}'] = {
+        out[key] = {
             'name': f'\U0001f3ae {label}',
             'start': int(start.timestamp()),
             'end': int(end.timestamp()),
@@ -193,14 +244,19 @@ async def sync(bot, guild, chain_event_manager=None, war_tracker=None,
             logger.error(f'Calendar sync: chain event lookup failed: {e}')
 
     war = None
+    war_starts = []
     if war_tracker:
         try:
             war = await war_tracker.get_upcoming_war()
+            latest = await war_tracker.get_latest_war()
+            war_starts = [s for s in ((war or {}).get('start'),
+                                      ((latest or {}).get('data') or {}).get('war', {}).get('start')) if s]
         except Exception as e:
             logger.error(f'Calendar sync: upcoming war lookup failed: {e}')
 
     from features.torn_events import effective_calendar_events
-    want = desired(now, effective_calendar_events(now.timestamp()), chain_event, war)
+    want = desired(now, effective_calendar_events(now.timestamp()), chain_event, war,
+                   war_starts=war_starts)
     state = load_json(state_file, default={}) or {}
 
     try:
@@ -233,7 +289,8 @@ async def sync(bot, guild, chain_event_manager=None, war_tracker=None,
                 # 33 to 37 hour window, so anything set up the night before
                 # would never be announced at all.
                 try:
-                    ch = bot.get_channel(channel_for(key))
+                    quiet = key.startswith(PLAN_PREFIX) or key in LISTED_EARLY
+                    ch = None if quiet else bot.get_channel(channel_for(key))
                     if ch:
                         link = (f'https://discord.com/events/'
                                 f'{guild.id}/{event.id}')

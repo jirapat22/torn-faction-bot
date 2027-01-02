@@ -8,6 +8,7 @@ Features:
 - Automatic updates to #chaining every 30 minutes during active chains
 """
 
+import re
 import asyncio
 import discord
 from datetime import datetime
@@ -642,7 +643,7 @@ class ChainTracker:
                 for event in events:
                     # Check if event name contains "Chain" or "War" and is active/started
                     event_name = event.name.lower()
-                    if 'chain' in event_name or 'war' in event_name:
+                    if 'chain' in event_name or re.search(r'\bwar', event_name):   # not "Awareness Week"
                         # Check if event is active (started or scheduled for now)
                         from datetime import datetime, timezone
                         now = datetime.now(timezone.utc)

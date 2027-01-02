@@ -12,6 +12,7 @@ Features (commands under /enemy watchlist action:...):
 - Auto-clears when war ends
 """
 
+import re
 import discord
 from discord import app_commands
 from discord.ext import tasks
@@ -55,7 +56,7 @@ class EnemyWatchlist:
                 for event in events:
                     # Check if event name contains "War" and is active/started
                     event_name = event.name.lower()
-                    if 'war' in event_name:
+                    if re.search(r'\bwar', event_name):   # not "Awareness Week"
                         now = datetime.now(timezone.utc)
 
                         # Event is active if it has started and not ended

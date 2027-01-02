@@ -460,6 +460,8 @@ class EventReminderManager:
 
         save_events_tab(events)
 
+        from features.calendar_sync import quiet_event_ids
+        quiet = quiet_event_ids()
         checked = 0
         announced = 0
         upcoming = []
@@ -475,7 +477,7 @@ class EventReminderManager:
             upcoming.append((event.name, hours_until))
 
             # Skip if already announced
-            if event.id in self.announced_events:
+            if event.id in self.announced_events or str(event.id) in quiet:
                 continue
 
             # Check if within the announcement window (33-37 hours)

@@ -11917,6 +11917,60 @@ def test_calendar_sync_leaves_the_start_of_a_live_event_alone():
         assert json.load(f)['torn:black friday']['end'] == 1, 'a failed edit must not be saved as done'
 
 
+def test_newsletter_plan_is_listed_quietly_and_gives_way_to_the_real_war():
+    """Pat, 03/01/2027: the newsletter's wars and happy jumps in the Events
+    tab, no posts or reminders; Torn's real war replaces a planned one."""
+    import asyncio, json, os, tempfile
+    from datetime import datetime, timezone
+    from types import SimpleNamespace as NS
+    import features.calendar_sync as cs
+    import features.torn_events as te
+    from features.enemies import EnemyWatchlist
+
+    now = datetime(2027, 1, 3, tzinfo=timezone.utc)
+    cal = [('Awareness Week', 1, 18), ('Weekend Road Trip', 2, 6), ("Valentine's Day", 2, 13), ("St Patrick's Day", 3, 16)]
+    want = cs.desired(now, cal)
+    assert len([k for k in want if k.startswith('plan:war:')]) == 5
+    assert len([k for k in want if k.startswith('plan:jump:')]) == 4
+    assert cs.LISTED_EARLY <= set(want) and "torn:St Patrick's Day:2027" not in want
+    assert not [k for k in cs.desired(datetime(2027, 3, 1, tzinfo=timezone.utc), cal) if k in cs.LISTED_EARLY or k.startswith('plan:')]
+
+    # A real Saturday war takes that weekend only, and stays gone once it has started.
+    sat = int(datetime(2027, 2, 13, 20, tzinfo=timezone.utc).timestamp())
+    feb = datetime(2027, 2, 10, tzinfo=timezone.utc)
+    got = cs.desired(feb, [], upcoming_war={'war_id': '9', 'start': sat}, war_starts=[sat])
+    assert 'war:9' in got and 'plan:war:2027-02-12' not in got and 'plan:war:2027-02-19' in got
+    # No match by the planned start: gone, so it never switches the war alerts on.
+    assert 'plan:war:2027-02-12' not in cs.planned(datetime(2027, 2, 12, 13, tzinfo=timezone.utc))
+
+    made, state = [], os.path.join(tempfile.mkdtemp(), 'cal.json')
+    class Guild:
+        id = 1
+        async def fetch_scheduled_events(self):
+            return []
+        async def create_scheduled_event(self, **kw):
+            made.append(kw['name'])
+            return NS(id=len(made))
+    def no_post(_):
+        raise AssertionError('a quiet event must not look for a channel')
+    old_desired, old_eff = cs.desired, te.effective_calendar_events
+    cs.desired = lambda *a, **k: want
+    te.effective_calendar_events = lambda *a, **k: []
+    try:
+        asyncio.run(cs.sync(NS(get_channel=no_post), Guild(), state_file=state))
+    finally:
+        cs.desired, te.effective_calendar_events = old_desired, old_eff
+    assert len(made) == 12
+    assert len(cs.quiet_event_ids(state)) == 9, 'wars and jumps get no reminder'
+
+    # "Awareness Week" has "war" inside it and is not a war.
+    def active(name):
+        ev = NS(name=name, status=NS(name='active'), start_time=datetime(2020, 1, 1, tzinfo=timezone.utc), end_time=None)
+        me = NS(bot=NS(guilds=[NS(scheduled_events=[ev])]))
+        return asyncio.run(EnemyWatchlist.has_active_war_event(me))
+    assert active('⚔️ Ranked war') and not active('🎮 Awareness Week')
+
+
 def test_member_answers_go_to_the_right_channel():
     """Pat, 28/11/2026, one simple rule: jokes and chat stay where they were
     asked, everything else is answered in #🤖-ask-apexpunk; management is
@@ -13435,6 +13489,7 @@ if __name__ == '__main__':
     test_posted_announcement_offers_its_discord_event()
     test_draft_card_post_plus_event_does_both()
     test_calendar_sync_leaves_the_start_of_a_live_event_alone()
+    test_newsletter_plan_is_listed_quietly_and_gives_way_to_the_real_war()
     test_member_answers_go_to_the_right_channel()
     test_moved_answer_forwards_the_question_and_replies_to_it()
     test_war_top_card_wording_ties_and_leavers()
